@@ -50,6 +50,14 @@ class SyncUtilsTest {
         assertEquals("abc", b.operations.single().serverContentHash)
     }
 
+    @Test fun romsMissingOnServerDiskAreFlagged() {
+        fun rom(extra: String) = RommParsers.rom(Json.parseToJsonElement("""{"id":1,"fs_name":"a.gba","platform_id":3$extra}""").jsonObject)!!
+        assertTrue(rom(""","has_file_on_disk":false""").serverFileMissing)
+        assertTrue(rom(""","missing_from_fs":true""").serverFileMissing)
+        assertTrue(!rom(""","has_file_on_disk":true,"missing_from_fs":false""").serverFileMissing)
+        assertTrue(!rom("").serverFileMissing) // older servers without the flags
+    }
+
     @Test fun zipIsDeterministicAndRoundTrips() = runBlocking {
         val src = tmp.newFolder("save")
         File(src, "b.dat").writeBytes(ByteArray(5000) { (it % 251).toByte() })

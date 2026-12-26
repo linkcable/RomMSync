@@ -86,16 +86,25 @@ interface RomManifestDao {
         val ids = roms.map { it.romId }
         val links = ids.chunked(500).flatMap { linksFor(it) }.associateBy { it.romId }
         upsertRoms(roms.map { r ->
-            links[r.romId]?.let { r.copy(localPath = it.localPath, linkedAt = it.linkedAt) } ?: r
+            links[r.romId]?.let {
+                r.copy(
+                    localPath = it.localPath, linkedAt = it.linkedAt,
+                    // Keep a 404 verdict until the server's entry changes (e.g. after a rescan).
+                    unavailableReason = if (it.updatedAt == r.updatedAt) it.unavailableReason else null,
+                )
+            } ?: r
         })
         ids.chunked(500).forEach { deleteFilesFor(it) }
         if (files.isNotEmpty()) upsertFiles(files)
     }
 
-    @Query("SELECT romId, localPath, linkedAt FROM rom_manifest WHERE romId IN (:ids)")
+    @Query("SELECT romId, localPath, linkedAt, unavailableReason, updatedAt FROM rom_manifest WHERE romId IN (:ids)")
     suspend fun linksFor(ids: List<Long>): List<LinkProjection>
 
-    data class LinkProjection(val romId: Long, val localPath: String?, val linkedAt: Long?)
+    data class LinkProjection(val romId: Long, val localPath: String?, val linkedAt: Long?, val unavailableReason: String?, val updatedAt: String?)
+
+    @Query("UPDATE rom_manifest SET unavailableReason = :reason WHERE romId = :romId")
+    suspend fun setUnavailable(romId: Long, reason: String?)
 
     @Query(
         """
@@ -112,8 +121,10 @@ interface RomManifestDao {
         SELECT m.romId AS romId, m.title AS title, m.platformSlug AS platformSlug,
                m.fileName AS fileName, m.fileSize AS fileSize, m.coverUrl AS coverUrl,
                m.localPath AS localPath, m.md5Hash AS md5Hash,
-               CASE WHEN m.localPath IS NULL THEN 'MISSING_LOCALLY' ELSE 'SYNCED' END AS status,
-               NULL AS lastError
+               CASE WHEN m.localPath IS NOT NULL THEN 'SYNCED'
+                    WHEN m.serverFileMissing = 1 OR m.unavailableReason IS NOT NULL THEN 'SERVER_MISSING'
+                    ELSE 'MISSING_LOCALLY' END AS status,
+               m.unavailableReason AS lastError
         FROM rom_manifest m
         UNION ALL
         SELECT NULL AS romId, l.fileName AS title, l.platformSlug AS platformSlug,

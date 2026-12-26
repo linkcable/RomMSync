@@ -18,6 +18,10 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.coroutineContext
 
+/** RomM lists the ROM but serves 404 for it on every download route (file missing on the server). */
+class ServerFileMissingException(val romId: Long, title: String) :
+    IOException("RomM lists \"$title\" but its file is missing on the server. Rescan the library in RomM, then sync again.")
+
 class InsufficientStorageException(needed: Long, free: Long) :
     IOException("Not enough free space: need ${needed.formatBytes()}, only ${free.formatBytes()} free")
 
@@ -59,13 +63,32 @@ class RomDownloader @Inject constructor(
         if (needed + SAFETY_MARGIN > free) throw InsufficientStorageException(needed, free)
 
         if (rom.hasMultipleFiles && files.isNotEmpty()) {
-            downloadMulti(rom, files, dest, onProgress)
+            try {
+                downloadMulti(rom, files, dest, onProgress)
+            } catch (e: ApiException) {
+                if (e.code == 404) throw ServerFileMissingException(romId, rom.title)
+                throw e
+            }
         } else {
             val single = files.singleOrNull()
             val part = File(dir, "${dest.name}.part")
-            streamToPart(part, rom.fileSize, onProgress) { range ->
-                if (single != null) api.downloadRomFile(single.fileId, single.fileName, range)
-                else api.downloadRom(rom.romId, rom.fileName, range)
+            // Per-file route first (verified on RomM 4.9); if that 404s, RomM's whole-ROM route.
+            var useWholeRom = single == null
+            try {
+                streamToPart(part, rom.fileSize, onProgress) { range ->
+                    if (!useWholeRom) api.downloadRomFile(single!!.fileId, single.fileName, range)
+                    else api.downloadRom(rom.romId, rom.fileName, range)
+                }
+            } catch (e: ApiException) {
+                if (e.code != 404) throw e
+                if (useWholeRom) throw ServerFileMissingException(romId, rom.title)
+                useWholeRom = true
+                try {
+                    streamToPart(part, rom.fileSize, onProgress) { range -> api.downloadRom(rom.romId, rom.fileName, range) }
+                } catch (e2: ApiException) {
+                    if (e2.code == 404) throw ServerFileMissingException(romId, rom.title)
+                    throw e2
+                }
             }
             if (rom.fileSize > 0 && part.length() != rom.fileSize) {
                 part.delete()
@@ -109,6 +132,7 @@ class RomDownloader @Inject constructor(
                 api.downloadRomFile(f.fileId, f.fileName, range)
             }
             if (f.sizeBytes > 0 && part.length() != f.sizeBytes) throw IOException("${f.fileName} was truncated")
+            // (multi-file: a 404 on any file surfaces as ApiException; handled by the caller)
             if (!part.renameTo(out)) throw IOException("Could not finalise ${f.fileName}")
             completedBytes += f.sizeBytes
         }

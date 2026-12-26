@@ -17,7 +17,12 @@ import javax.inject.Singleton
 import kotlin.coroutines.coroutineContext
 
 /** Output of a reconciliation pass: work the caller should enqueue. */
-data class ReconcilePlan(val toDownload: List<RomManifestEntity>, val toUpload: List<LocalRomEntity>)
+data class ReconcilePlan(
+    val toDownload: List<RomManifestEntity>,
+    val toUpload: List<LocalRomEntity>,
+    /** Missing locally, but RomM can't serve them (file missing on the server). */
+    val serverMissing: List<RomManifestEntity> = emptyList(),
+)
 
 /**
  * The two-way diff between the cached server manifest and local ROM folders.
@@ -42,6 +47,7 @@ class RomReconciler @Inject constructor(
     suspend fun reconcile(onPhase: (String) -> Unit): ReconcilePlan {
         val toDownload = ArrayList<RomManifestEntity>()
         val toUpload = ArrayList<LocalRomEntity>()
+        val serverMissing = ArrayList<RomManifestEntity>()
         for (platform in platformDao.getAll().filter { it.mirrorEnabled }) {
             coroutineContext.ensureActive()
             onPhase("Scanning ${platform.name}")
@@ -71,9 +77,9 @@ class RomReconciler @Inject constructor(
             val localKeys = entries.map { LocalPaths.nameKey(it.name) }.toSet()
             val refreshed = romDao.byPlatform(platform.platformId)
             refreshed.filter { it.localPath == null && !File(dir, it.fileName).exists() && LocalPaths.nameKey(it.fileName) !in localKeys }
-                .forEach { toDownload += it }
+                .forEach { if (it.serverFileMissing || it.unavailableReason != null) serverMissing += it else toDownload += it }
         }
-        return ReconcilePlan(toDownload, toUpload)
+        return ReconcilePlan(toDownload, toUpload, serverMissing)
     }
 
     /** Returns the updated local entity, or null if the file isn't stable yet. */

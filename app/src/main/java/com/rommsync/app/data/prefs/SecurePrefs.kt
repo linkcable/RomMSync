@@ -42,6 +42,10 @@ data class AppSettings(
     val bulkDownloadApproved: Boolean = false,
     /** Set when a sync was held back for approval: "count|bytes". */
     val pendingBulkDownload: String? = null,
+    /** Transfer keys (`dl-<id>`, `ul-<hash>`) the user approved; they never need approval again. */
+    val approvedTransferKeys: Set<String> = emptySet(),
+    /** Keys held back in the current approval request. */
+    val pendingTransferKeys: Set<String> = emptySet(),
     /** How many ROM transfers run at once; the rest wait in order. */
     val maxConcurrentTransfers: Int = 3,
     val mirrorRomsEnabled: Boolean = true,
@@ -95,6 +99,8 @@ class SecurePrefs @Inject constructor(@ApplicationContext private val context: C
             putBoolean(K_BULK_OK, next.bulkDownloadApproved)
             putString(K_BULK_PENDING, next.pendingBulkDownload)
             putInt(K_MAX_TRANSFERS, next.maxConcurrentTransfers)
+            putString(K_APPROVED, next.approvedTransferKeys.joinToString(","))
+            putString(K_PENDING_KEYS, next.pendingTransferKeys.joinToString(","))
             putBoolean(K_MIRROR, next.mirrorRomsEnabled)
             putBoolean(K_UPLOAD, next.uploadNewRoms)
             putBoolean(K_AUTO_SAVES, next.autoSyncSaves)
@@ -119,6 +125,8 @@ class SecurePrefs @Inject constructor(@ApplicationContext private val context: C
         bulkDownloadApproved = prefs.getBoolean(K_BULK_OK, false),
         pendingBulkDownload = prefs.getString(K_BULK_PENDING, null),
         maxConcurrentTransfers = prefs.getInt(K_MAX_TRANSFERS, 3).coerceIn(1, 5),
+        approvedTransferKeys = prefs.getString(K_APPROVED, "").orEmpty().split(',').filter { it.isNotBlank() }.toSet(),
+        pendingTransferKeys = prefs.getString(K_PENDING_KEYS, "").orEmpty().split(',').filter { it.isNotBlank() }.toSet(),
         mirrorRomsEnabled = prefs.getBoolean(K_MIRROR, true),
         uploadNewRoms = prefs.getBoolean(K_UPLOAD, true),
         autoSyncSaves = prefs.getBoolean(K_AUTO_SAVES, false),
@@ -166,6 +174,8 @@ class SecurePrefs @Inject constructor(@ApplicationContext private val context: C
         const val K_BULK_OK = "bulk_download_approved"
         const val K_BULK_PENDING = "bulk_download_pending"
         const val K_MAX_TRANSFERS = "max_concurrent_transfers"
+        const val K_APPROVED = "approved_transfer_keys"
+        const val K_PENDING_KEYS = "pending_transfer_keys"
         const val K_MIRROR = "mirror_roms"
         const val K_UPLOAD = "upload_new"
         const val K_AUTO_SAVES = "auto_save_sync"

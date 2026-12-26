@@ -71,23 +71,47 @@ class RomMirrorWorker @AssistedInject constructor(
 
                 // Folders are only uploaded on request: they may hold emulator data, not a game.
                 val uploads = if (settings.uploadNewRoms) plan.toUpload.filterNot { it.isDirectory } else emptyList()
-                val count = plan.toDownload.size + uploads.size
-                val bytes = plan.toDownload.sumOf { it.fileSize } + uploads.sumOf { it.sizeBytes }
-                val needsApproval = (count > BULK_MAX_ITEMS || bytes > BULK_MAX_BYTES) && !prefs.current.bulkDownloadApproved
+                if (plan.serverMissing.isNotEmpty()) {
+                    logger.log(SyncLogType.INFO, "${plan.serverMissing.size} games can't be downloaded",
+                        "RomM lists them but their files are missing on the server. They're marked Missing on Server in the Library; rescan your RomM library to fix.",
+                        details = plan.serverMissing.take(30).joinToString("\n") { it.title })
+                }
+                val approved = prefs.current.approvedTransferKeys
+                val oneShot = prefs.current.bulkDownloadApproved
+                // Approved before (or explicitly approved just now): goes straight to the queue.
+                val (okDownloads, newDownloads) = plan.toDownload.partition { oneShot || scheduler.keyFor(it) in approved }
+                val (okUploads, newUploads) = uploads.partition { oneShot || scheduler.keyFor(it) in approved }
+                val newCount = newDownloads.size + newUploads.size
+                val newBytes = newDownloads.sumOf { it.fileSize } + newUploads.sumOf { it.sizeBytes }
+                val needsApproval = newCount > BULK_MAX_ITEMS || newBytes > BULK_MAX_BYTES
+
+                val toQueueDl = if (needsApproval) okDownloads else plan.toDownload
+                val toQueueUl = if (needsApproval) okUploads else uploads
+                toQueueDl.forEach(scheduler::enqueueDownload)
+                toQueueUl.forEach { local ->
+                    localDao.setStatus(local.path, LocalRomStatus.UPLOAD_QUEUED)
+                    scheduler.enqueueUpload(local)
+                }
+                val queuedKeys = toQueueDl.map(scheduler::keyFor) + toQueueUl.map(scheduler::keyFor)
                 if (needsApproval) {
-                    prefs.update { it.copy(pendingBulkDownload = "${plan.toDownload.size}|${uploads.size}|$bytes") }
-                    logger.log(SyncLogType.INFO, "Large sync needs your OK",
-                        "${plan.toDownload.size} downloads and ${uploads.size} uploads (${bytes.formatBytes()}) are waiting for approval on the Home screen")
-                } else {
-                    plan.toDownload.forEach(scheduler::enqueueDownload)
-                    uploads.forEach { local ->
-                        localDao.setStatus(local.path, LocalRomStatus.UPLOAD_QUEUED)
-                        scheduler.enqueueUpload(local)
+                    prefs.update {
+                        it.copy(
+                            bulkDownloadApproved = false,
+                            pendingBulkDownload = "${newDownloads.size}|${newUploads.size}|$newBytes",
+                            pendingTransferKeys = (newDownloads.map(scheduler::keyFor) + newUploads.map(scheduler::keyFor)).toSet(),
+                        )
                     }
-                    // Approval covers one pass only.
-                    prefs.update { it.copy(bulkDownloadApproved = false, pendingBulkDownload = null) }
-                    if (count > 0 || manual) {
-                        logger.log(SyncLogType.INFO, "Library reconciled", "${plan.toDownload.size} to download, ${uploads.size} to upload")
+                    logger.log(SyncLogType.INFO, "Large sync needs your OK",
+                        "${newDownloads.size} downloads and ${newUploads.size} uploads (${newBytes.formatBytes()}) are waiting for approval on the Home screen" +
+                            if (queuedKeys.isNotEmpty()) "; ${queuedKeys.size} already-approved transfers continue." else "")
+                } else {
+                    // Everything queued counts as approved from now on (restarts never re-ask).
+                    prefs.update {
+                        it.copy(bulkDownloadApproved = false, pendingBulkDownload = null, pendingTransferKeys = emptySet(),
+                            approvedTransferKeys = if (oneShot) it.approvedTransferKeys + queuedKeys else it.approvedTransferKeys)
+                    }
+                    if (queuedKeys.isNotEmpty() || manual) {
+                        logger.log(SyncLogType.INFO, "Library reconciled", "${toQueueDl.size} to download, ${toQueueUl.size} to upload")
                     }
                 }
                 // Re-queue uploads interrupted by a crash/reboot.

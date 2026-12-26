@@ -98,6 +98,10 @@ object RommParsers {
             coverUrl = o.str("path_cover_large", "path_cover_small", "url_cover"),
             updatedAt = o.str("updated_at"),
             hasMultipleFiles = o.bool("has_multiple_files") ?: o.bool("multi") ?: false,
+            // RomM keeps DB entries for files that vanished from its library folder; their
+            // download endpoints return 404, so never queue them.
+            serverFileMissing = o.bool("has_file_on_disk") == false || o.bool("missing_from_fs") == true ||
+                o.bool("is_metadata_only") == true,
         )
     }
 

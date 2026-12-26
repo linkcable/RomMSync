@@ -1,5 +1,6 @@
 package com.rommsync.app.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -42,6 +43,10 @@ data class RomManifestEntity(
     /** Absolute local path once mirrored/linked; null means "missing locally". */
     val localPath: String? = null,
     val linkedAt: Long? = null,
+    /** RomM says the file isn't on its disk (`has_file_on_disk=false` / `missing_from_fs`). Never downloaded. */
+    @ColumnInfo(defaultValue = "0") val serverFileMissing: Boolean = false,
+    /** Set when a download got 404 from both RomM download routes; cleared when the server entry changes. */
+    val unavailableReason: String? = null,
 )
 
 /** One physical file belonging to a ROM (`files` in the RomM schema). Needed for downloads. */

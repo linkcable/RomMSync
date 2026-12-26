@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Pause
@@ -67,7 +68,8 @@ enum class MirrorStatus(val label: String, val color: Color, val icon: ImageVect
     SYNCED("Synced", StatusSynced, Icons.Rounded.CheckCircle),
     MISSING_LOCALLY("Missing Locally", StatusMissing, Icons.Rounded.CloudDownload),
     UPLOADING("Uploading", StatusUploading, Icons.Rounded.CloudUpload),
-    UNMATCHED("Unmatched", StatusUnmatched, Icons.Rounded.HelpOutline);
+    UNMATCHED("Unmatched", StatusUnmatched, Icons.Rounded.HelpOutline),
+    SERVER_MISSING("Missing on Server", StatusError, Icons.Rounded.CloudOff);
 
     companion object {
         fun of(raw: String) = entries.firstOrNull { it.name == raw } ?: UNMATCHED

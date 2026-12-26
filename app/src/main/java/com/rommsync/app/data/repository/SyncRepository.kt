@@ -65,7 +65,13 @@ class SyncRepository @Inject constructor(
 
     /** Approves the held-back large sync for one pass and runs it. */
     fun approveBulk() {
-        prefs.update { it.copy(bulkDownloadApproved = true, pendingBulkDownload = null) }
+        // Remember exactly which transfers were approved, so restarts/updates never re-ask for them.
+        prefs.update {
+            it.copy(
+                bulkDownloadApproved = true, pendingBulkDownload = null,
+                approvedTransferKeys = it.approvedTransferKeys + it.pendingTransferKeys, pendingTransferKeys = emptySet(),
+            )
+        }
         scheduler.syncNow()
     }
 

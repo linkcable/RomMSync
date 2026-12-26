@@ -100,17 +100,20 @@ class SyncScheduler @Inject constructor(
         wm.enqueueUniqueWork(WORK_SAVES, ExistingWorkPolicy.APPEND_OR_REPLACE, req)
     }
 
+    fun keyFor(rom: RomManifestEntity) = "dl-${rom.romId}"
+    fun keyFor(local: LocalRomEntity) = "ul-${local.path.hashCode().toUInt()}"
+
     /** Queues a ROM download; it starts when one of the N transfer slots is free. */
     fun enqueueDownload(rom: RomManifestEntity) = queue(
         PendingTransferEntity(
-            key = "dl-${rom.romId}", direction = TransferDirection.DOWNLOAD.name, romId = rom.romId, localPath = null,
+            key = keyFor(rom), direction = TransferDirection.DOWNLOAD.name, romId = rom.romId, localPath = null,
             title = rom.title, platformSlug = rom.platformSlug, sizeBytes = rom.fileSize,
         ),
     )
 
     fun enqueueUpload(local: LocalRomEntity) = queue(
         PendingTransferEntity(
-            key = "ul-${local.path.hashCode().toUInt()}", direction = TransferDirection.UPLOAD.name, romId = null,
+            key = keyFor(local), direction = TransferDirection.UPLOAD.name, romId = null,
             localPath = local.path, title = local.fileName, platformSlug = local.platformSlug, sizeBytes = local.sizeBytes,
         ),
     )

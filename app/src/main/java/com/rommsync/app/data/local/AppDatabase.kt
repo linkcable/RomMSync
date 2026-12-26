@@ -38,10 +38,10 @@ import kotlinx.serialization.json.Json
         SyncLogEntity::class,
         PendingTransferEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
-    // v2 (0.0.3): adds pending_transfers. Auto-migration keeps existing users' data.
-    autoMigrations = [AutoMigration(from = 1, to = 2)],
+    // v2 (0.0.3): pending_transfers. v3 (0.0.4): server-missing flags on rom_manifest.
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)],
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {

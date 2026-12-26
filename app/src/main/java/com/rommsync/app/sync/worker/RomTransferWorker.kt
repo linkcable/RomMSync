@@ -36,6 +36,7 @@ class RomTransferWorker @AssistedInject constructor(
     private val logger: SyncLogger,
     private val prefs: com.rommsync.app.data.prefs.SecurePrefs,
     private val scheduler: SyncScheduler,
+    private val romDao: com.rommsync.app.data.local.dao.RomManifestDao,
 ) : CoroutineWorker(context, params) {
 
     private val key = inputData.getString(KEY_KEY).orEmpty()
@@ -74,6 +75,11 @@ class RomTransferWorker @AssistedInject constructor(
             Result.success()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e // paused/cancelled by the user: keep the .part file for resume
+        } catch (e: com.rommsync.app.sync.ServerFileMissingException) {
+            // Not retried and not re-queued by later syncs; shown as "Missing on Server" in the Library.
+            romDao.setUnavailable(e.romId, e.message)
+            logger.log(SyncLogType.ERROR, title, e.message ?: "File missing on the server")
+            Result.failure(workDataOf(SyncScheduler.KEY_ERROR to (e.message ?: "Missing on server")))
         } catch (t: Throwable) {
             val retry = t.isTransient() && t !is InsufficientStorageException && runAttemptCount < MAX_RETRIES
             if (!retry) {
