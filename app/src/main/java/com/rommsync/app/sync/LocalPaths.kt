@@ -25,6 +25,15 @@ class LocalPaths @Inject constructor(private val prefs: SecurePrefs) {
         return resolveIn(File(prefs.current.romRoot), platform)
     }
 
+    /**
+     * Other existing folders for the same system, e.g. `Switch2` next to `switch-2`. ROMs in them
+     * count as present, but downloads always go to [romDir].
+     */
+    fun extraRomDirs(platform: PlatformEntity, all: List<PlatformEntity>): List<File> {
+        if (platform.localRomDir != null) return emptyList()
+        return resolveExtraDirs(File(prefs.current.romRoot), platform, all)
+    }
+
     /** True when [romDir] points at a folder that already exists (vs. one we'd create). */
     fun hasExistingDir(platform: PlatformEntity): Boolean = romDir(platform).isDirectory
 
@@ -43,6 +52,19 @@ class LocalPaths @Inject constructor(private val prefs: SecurePrefs) {
         children.firstOrNull { folderKey(it.name) == folderKey(platform.slug) }?.let { return it }
         children.firstOrNull { folderKey(it.name) in wanted }?.let { return it }
         return File(root, platform.fsSlug)
+    }
+
+    fun resolveExtraDirs(root: File, platform: PlatformEntity, all: List<PlatformEntity>): List<File> {
+        val primary = resolveDir(root, platform)
+        val wanted = (listOf(platform.fsSlug, platform.slug) + aliasesFor(platform)).map(::folderKey).toSet()
+        // An alias can be another platform's own name (`famicom` vs `nes`), or its chosen folder.
+        val others = all.filter { it.platformId != platform.platformId }
+        val taken = others.flatMap { listOf(folderKey(it.fsSlug), folderKey(it.slug)) }.toSet()
+        val takenDirs = others.map { o -> o.localRomDir?.let(::File) ?: resolveDir(root, o) }.toSet()
+        return root.listFiles().orEmpty().filter {
+            it.isDirectory && !it.name.startsWith('.') && it != primary && it !in takenDirs &&
+                folderKey(it.name) in wanted && folderKey(it.name) !in taken
+        }.sortedBy { it.name }
     }
 
     fun isIgnoredEntry(f: File): Boolean {

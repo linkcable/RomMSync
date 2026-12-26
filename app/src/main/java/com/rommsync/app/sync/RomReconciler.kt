@@ -29,7 +29,7 @@ data class ReconcilePlan(
  *
  * Dedup order for each local file (cheapest first, so multi-GB files are hashed only if needed):
  *  1. Already linked and unchanged → keep.
- *  2. Same platform + same file name + same size → link (no hashing).
+ *  2. Same platform + same file name + same size, or a matching folder name → link (no hashing).
  *  3. Hash (MD5/SHA-1) → match against the manifest, any file name → link.
  *  4. Title ID (Switch/3DS/PS serials) on the same platform → link.
  *  5. Ask the server (`/api/roms/by-hash`) in case the manifest is stale → link.
@@ -48,39 +48,83 @@ class RomReconciler @Inject constructor(
         val toDownload = ArrayList<RomManifestEntity>()
         val toUpload = ArrayList<LocalRomEntity>()
         val serverMissing = ArrayList<RomManifestEntity>()
-        for (platform in platformDao.getAll().filter { it.mirrorEnabled }) {
+        val platforms = platformDao.getAll()
+        for (platform in platforms.filter { it.mirrorEnabled }) {
             coroutineContext.ensureActive()
             onPhase("Scanning ${platform.name}")
             val dir = paths.romDir(platform)
-            val server = romDao.byPlatform(platform.platformId)
-            if (!dir.isDirectory && server.isEmpty()) continue
+            val extraDirs = paths.extraRomDirs(platform, platforms)
+            releaseHiddenLinks(platform)
+            val server = visible(platform)
+            if (!dir.isDirectory && extraDirs.isEmpty() && server.isEmpty()) continue
 
             val seenPaths = ArrayList<String>()
             val entries = dir.listFiles()?.filterNot(paths::isIgnored).orEmpty()
             for (f in entries) {
                 coroutineContext.ensureActive()
                 seenPaths += f.absolutePath
-                val result = reconcileLocal(platform, f, server) ?: continue
+                val result = reconcileLocal(platform, f, visible(platform)) ?: continue
                 if (result.status == LocalRomStatus.UNMATCHED) toUpload += result
+            }
+            for (f in extraDirs.flatMap { it.listFiles()?.filterNot(paths::isIgnored).orEmpty() }) {
+                coroutineContext.ensureActive()
+                if (linkExtra(platform, f)) seenPaths += f.absolutePath
             }
             if (seenPaths.isNotEmpty()) localDao.pruneMissing(platform.platformId, seenPaths) else localDao.clearPlatform(platform.platformId)
 
-            // Clear links whose file vanished, or that point outside this platform's folder (e.g. the
+            // Clear links whose file vanished, or that point outside this platform's folders (e.g. the
             // ROM root moved from internal storage to the SD card). The scan above re-links them.
-            val dirPath = dir.absolutePath.trimEnd('/') + "/"
-            server.filter { it.localPath != null && (!File(it.localPath).exists() || !it.localPath.startsWith(dirPath)) }
+            val dirPaths = (listOf(dir) + extraDirs).map { it.absolutePath.trimEnd('/') + "/" }
+            fun inPlatformDirs(path: String) = dirPaths.any(path::startsWith)
+            server.filter { it.localPath != null && (!File(it.localPath).exists() || !inPlatformDirs(it.localPath)) }
                 .forEach { romDao.unlinkPath(it.localPath!!) }
-            // Re-run the scan's links for files in this folder (the unlink above may have cleared them).
-            localDao.byPlatform(platform.platformId).filter { it.romId != null && it.path.startsWith(dirPath) && File(it.path).exists() }
+            // Re-run the scan's links for files in these folders (the unlink above may have cleared them).
+            localDao.byPlatform(platform.platformId).filter { it.romId != null && inPlatformDirs(it.path) && File(it.path).exists() }
                 .forEach { l -> romDao.unlinkPath(l.path); romDao.linkLocal(l.romId!!, l.path) }
 
             val localKeys = entries.map { LocalPaths.nameKey(it.name) }.toSet()
-            val refreshed = romDao.byPlatform(platform.platformId)
+            val refreshed = visible(platform)
             refreshed.filter { it.localPath == null && !File(dir, it.fileName).exists() && LocalPaths.nameKey(it.fileName) !in localKeys }
                 .forEach { if (it.serverFileMissing || it.unavailableReason != null) serverMissing += it else toDownload += it }
         }
         return ReconcilePlan(toDownload, toUpload, serverMissing)
     }
+
+    private suspend fun visible(platform: PlatformEntity) = romDao.byPlatform(platform.platformId).filter { it.hiddenReason == null }
+
+    /** Frees local files linked to an entry that is now hidden, so the scan links them to the live one. */
+    private suspend fun releaseHiddenLinks(platform: PlatformEntity) {
+        val hidden = romDao.byPlatform(platform.platformId).filter { it.hiddenReason != null }
+        hidden.forEach { rom -> rom.localPath?.let { romDao.unlinkPath(it) } }
+        val ids = hidden.map { it.romId }.toSet()
+        localDao.byPlatform(platform.platformId).filter { it.romId in ids }
+            .forEach { localDao.upsert(it.copy(romId = null, status = LocalRomStatus.PENDING)) }
+    }
+
+    /**
+     * Links a file from one of the platform's extra folders if it's a game we'd otherwise call
+     * missing. Anything else there is left alone: not hashed, listed or uploaded.
+     */
+    private suspend fun linkExtra(platform: PlatformEntity, f: File): Boolean {
+        val server = visible(platform)
+        val size = if (f.isDirectory) HashAndTitleIdUtil.dirSize(f) else f.length()
+        val match = server.firstOrNull { f.isDirectory && it.localPath == f.absolutePath }?.let { RomMatching.Match(it, null) }
+            ?: RomMatching.match(f.name, size, f.isDirectory, server, singleFiles(platform))
+            ?: return false
+        // The copy in the main folder wins.
+        if (match.rom.localPath != null && match.rom.localPath != f.absolutePath && File(match.rom.localPath).exists()) return false
+        val cached = localDao.byPath(f.absolutePath)
+        if (cached?.romId == match.rom.romId && cached.sizeBytes == size && match.rom.localPath == f.absolutePath) return true
+        val entity = LocalRomEntity(
+            path = f.absolutePath, platformSlug = platform.slug, platformId = platform.platformId,
+            fileName = f.name, isDirectory = f.isDirectory, sizeBytes = size, lastModified = f.lastModified(),
+        )
+        link(entity, match.rom, match.why ?: "found in ${f.parentFile?.name}")
+        return true
+    }
+
+    private suspend fun singleFiles(platform: PlatformEntity) =
+        romDao.singleFiles(platform.platformId).groupBy { it.romId }.mapNotNull { (id, files) -> files.singleOrNull()?.let { id to it } }.toMap()
 
     /** Returns the updated local entity, or null if the file isn't stable yet. */
     suspend fun reconcileLocal(platform: PlatformEntity, f: File, server: List<RomManifestEntity>): LocalRomEntity? {
@@ -88,6 +132,14 @@ class RomReconciler @Inject constructor(
         val mtime = f.lastModified()
         val cached = localDao.byPath(f.absolutePath)
         val unchanged = cached != null && cached.sizeBytes == size && cached.lastModified == mtime
+
+        // An upload queued before the server's copy was recognised (e.g. by an older app version):
+        // link it instead. RomMirrorWorker then cancels the upload.
+        if (unchanged && cached!!.status in setOf(LocalRomStatus.UPLOADING, LocalRomStatus.UPLOAD_QUEUED)) {
+            RomMatching.match(f.name, size, f.isDirectory, server, singleFiles(platform))
+                ?.takeIf { it.rom.localPath == null || it.rom.localPath == f.absolutePath }
+                ?.let { return link(cached, it.rom, it.why ?: "already on the server") }
+        }
 
         // 1. Already linked/handled and unchanged.
         if (unchanged && cached!!.status in setOf(LocalRomStatus.LINKED, LocalRomStatus.UPLOADING, LocalRomStatus.UPLOAD_QUEUED)) {
@@ -104,22 +156,13 @@ class RomReconciler @Inject constructor(
             fileName = f.name, isDirectory = f.isDirectory, sizeBytes = size, lastModified = mtime,
         )).copy(sizeBytes = size, lastModified = mtime, scannedAt = System.currentTimeMillis())
 
-        // 2. Name + size (exact name first, then accent/case-insensitive: "Pokémon" vs "Pokemon").
-        server.firstOrNull { it.fileName == f.name && (it.fileSize == size || it.fileSize == 0L || f.isDirectory) }?.let {
-            return link(entity, it, null)
-        }
-        val key = LocalPaths.nameKey(f.name)
-        server.firstOrNull { LocalPaths.nameKey(it.fileName) == key && (it.fileSize == size || it.fileSize == 0L || f.isDirectory) }?.let {
-            return link(entity, it, if (it.fileName != f.name) "same game, file name differs only in accents/case" else null)
-        }
-        // Folder games (multi-file Switch titles etc.): match the folder name against the server
-        // ROM's name without extension; folders can also hold emulator data, so sizes can't match.
+        // A linked folder stays linked when its content changes (emulators write into it).
         if (f.isDirectory) {
-            server.firstOrNull { it.localPath == null && LocalPaths.nameKey(it.fileName.substringBeforeLast('.')) == key }
-                ?.let { return link(entity, it, "folder matched by name") }
-            server.firstOrNull { it.localPath == null && LocalPaths.nameKey(it.title) == key }
-                ?.let { return link(entity, it, "folder matched by title") }
+            server.firstOrNull { it.localPath == f.absolutePath && it.romId == cached?.romId }?.let { return link(entity, it, null) }
         }
+
+        // 2. Name + size, or folder name.
+        RomMatching.match(f.name, size, f.isDirectory, server, singleFiles(platform))?.let { return link(entity, it.rom, it.why) }
 
         // Before hashing, make sure the file isn't still being copied.
         if (!HashAndTitleIdUtil.awaitStable(f, intervalMs = 1_500, checks = 2, timeoutMs = 15_000)) {
@@ -135,13 +178,19 @@ class RomReconciler @Inject constructor(
         entity = entity.copy(titleId = if (f.isFile) HashAndTitleIdUtil.titleId(f) else HashAndTitleIdUtil.titleIdFromName(f.name))
 
         entity.md5Hash?.let { md5 ->
-            (romDao.byMd5(md5) + entity.sha1Hash.orEmptyList { romDao.bySha1(it) })
+            val sameContent = romDao.byMd5(md5) + entity.sha1Hash.orEmptyList { romDao.bySha1(it) }
+            // The old copy of a game the server has since replaced: don't upload it again.
+            sameContent.filter { it.hiddenReason != null && it.platformId == platform.platformId }
+                .firstNotNullOfOrNull { RomMatching.replacementFor(it, server) }
+                ?.takeIf { it.localPath == null || it.localPath == f.absolutePath }
+                ?.let { return link(entity, it, "older copy of a game the server has replaced") }
+            sameContent.filter { it.hiddenReason == null }
                 .firstOrNull { it.localPath == null || it.localPath == f.absolutePath }
                 ?.let { return link(entity, it, "same content, different file name") }
         }
         // 4. Title ID within the same platform.
         entity.titleId?.let { tid ->
-            romDao.byTitleId(tid).firstOrNull { it.platformId == platform.platformId && it.localPath == null }
+            romDao.byTitleId(tid).firstOrNull { it.platformId == platform.platformId && it.localPath == null && it.hiddenReason == null }
                 ?.let { return link(entity, it, "matched by Title ID $tid") }
         }
         // 5. Server-side lookup (manifest might be minutes old).
@@ -152,7 +201,7 @@ class RomReconciler @Inject constructor(
                 (json as? kotlinx.serialization.json.JsonObject)?.let(RommParsers::rom)
                     ?: RommParsers.romPage(json).items.firstOrNull()
             }
-            if (match != null) {
+            if (match != null && romDao.byId(match.romId)?.hiddenReason == null && match.hiddenReason == null) {
                 romDao.mergePage(listOf(match), emptyList())
                 return link(entity, match, "found on server by hash")
             }

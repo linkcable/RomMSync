@@ -11,6 +11,7 @@ import androidx.work.workDataOf
 import com.rommsync.app.data.local.entity.LocalRomStatus
 import com.rommsync.app.data.local.entity.SyncLogType
 import com.rommsync.app.data.local.dao.LocalRomDao
+import com.rommsync.app.data.local.dao.RomManifestDao
 import com.rommsync.app.data.prefs.SecurePrefs
 import com.rommsync.app.data.remote.RommApi
 import com.rommsync.app.data.remote.RommParsers
@@ -38,6 +39,7 @@ class RomMirrorWorker @AssistedInject constructor(
     private val api: RommApi,
     private val manifest: ManifestSync,
     private val reconciler: RomReconciler,
+    private val romDao: RomManifestDao,
     private val localDao: LocalRomDao,
     private val scheduler: SyncScheduler,
     private val notifications: Notifications,
@@ -65,15 +67,23 @@ class RomMirrorWorker @AssistedInject constructor(
                 // Never mirror into a guessed location: the user must pick the ROMs folder first.
                 logger.log(SyncLogType.INFO, "ROM mirroring paused", "Choose your ROMs folder to start mirroring ROMs. Saves still sync.")
             } else if (settings.mirrorRomsEnabled) {
-                val plan = reconciler.reconcile { phaseAsync(it) }
+                val fullPlan = reconciler.reconcile { phaseAsync(it) }
+                // Picked games that turned out to be on the device already are done.
+                val present = romDao.linkedIds().toSet()
+                if (prefs.current.selectedRomIds.any { it in present }) prefs.update { it.copy(selectedRomIds = it.selectedRomIds - present) }
+                val picked = prefs.current.selectedRomIds
+                val plan = if (!prefs.current.downloadOnlySelected) fullPlan
+                    else fullPlan.copy(toDownload = fullPlan.toDownload.filter { it.romId in picked })
+                // Uploads of files that turned out to be on the server already.
+                scheduler.cancelUploads(localDao.byStatus(LocalRomStatus.LINKED))
                 // Drop queued downloads that are no longer needed (e.g. left over from a wrong ROM root).
-                scheduler.cancelDownloadsExcept(plan.toDownload.map { it.romId }.toSet())
+                scheduler.cancelDownloadsExcept(plan.toDownload.map { it.romId }.toSet() + picked)
 
                 // Folders are only uploaded on request: they may hold emulator data, not a game.
                 val uploads = if (settings.uploadNewRoms) plan.toUpload.filterNot { it.isDirectory } else emptyList()
                 if (plan.serverMissing.isNotEmpty()) {
                     logger.log(SyncLogType.INFO, "${plan.serverMissing.size} games can't be downloaded",
-                        "RomM lists them but their files are missing on the server. They're marked Missing on Server in the Library; rescan your RomM library to fix.",
+                        "RomM lists them but their files are missing on the server. They're marked Missing on Server in the Library; restore the file on the server, or delete the entry in RomM.",
                         details = plan.serverMissing.take(30).joinToString("\n") { it.title })
                 }
                 val approved = prefs.current.approvedTransferKeys

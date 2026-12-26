@@ -65,6 +65,8 @@ class ActivityViewModel @Inject constructor(
         if (before.syncIntervalHours != after.syncIntervalHours || before.wifiOnly != after.wifiOnly) scheduler.schedulePeriodic()
     }
 
+    fun setDownloadOnlySelected(on: Boolean) = scheduler.setDownloadOnlySelected(on)
+
     fun testServer(url: String, token: String) = viewModelScope.launch {
         testing.value = true
         _test.value = setup.testAndSave(url, token)

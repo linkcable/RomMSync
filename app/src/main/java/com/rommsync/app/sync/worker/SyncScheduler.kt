@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -110,6 +111,31 @@ class SyncScheduler @Inject constructor(
             title = rom.title, platformSlug = rom.platformSlug, sizeBytes = rom.fileSize,
         ),
     )
+
+    /**
+     * Downloads games the user picked. The pick is remembered until each game arrives, so an
+     * interrupted download is picked up again by later syncs, and it needs no further approval.
+     */
+    fun downloadSelected(roms: List<RomManifestEntity>) {
+        prefs.update {
+            it.copy(
+                selectedRomIds = it.selectedRomIds + roms.map { r -> r.romId },
+                approvedTransferKeys = it.approvedTransferKeys + roms.map(::keyFor),
+            )
+        }
+        roms.forEach(::enqueueDownload)
+    }
+
+    fun deselect(romId: Long) {
+        if (romId in prefs.current.selectedRomIds) prefs.update { it.copy(selectedRomIds = it.selectedRomIds - romId) }
+    }
+
+    /** Switches between mirroring the whole library and downloading only picked games. */
+    fun setDownloadOnlySelected(on: Boolean) {
+        prefs.update { it.copy(downloadOnlySelected = on, pendingBulkDownload = null, pendingTransferKeys = emptySet(), bulkDownloadApproved = false) }
+        // Whole-library downloads stop; their `.part` files stay so picking the game later resumes it.
+        if (on) scope.launch { cancelDownloadsExcept(prefs.current.selectedRomIds) }
+    }
 
     fun enqueueUpload(local: LocalRomEntity) = queue(
         PendingTransferEntity(
@@ -231,6 +257,16 @@ class SyncScheduler @Inject constructor(
         }
     }
 
+    /** Cancels queued, running and paused uploads of files that no longer need one. */
+    suspend fun cancelUploads(locals: List<LocalRomEntity>) {
+        val active = activeTransfers().mapNotNull { it.keyTag() }.toSet()
+        locals.map(::keyFor).forEach { key ->
+            pendingDao.delete(key)
+            tracker.remove(key)
+            if (key in active) wm.cancelUniqueWork(key)
+        }
+    }
+
     /** Pausing cancels the worker but keeps the `.part` file, so resuming continues via Range. */
     fun pause(item: TransferItem) {
         wm.cancelUniqueWork(item.key)
@@ -240,8 +276,23 @@ class SyncScheduler @Inject constructor(
 
     fun cancel(item: TransferItem) {
         wm.cancelUniqueWork(item.key)
+        item.romId?.let(::deselect)
         tracker.remove(item.key)
-        scope.launch { pendingDao.delete(item.key); pump() }
+        scope.launch {
+            if (item.state == TransferState.FAILED) dismissFailures { it.keyTag() == item.key }
+            pendingDao.delete(item.key); pump()
+        }
+    }
+
+    fun clearFailed() { scope.launch { dismissFailures { true } } }
+
+    /** WorkManager keeps failed work for days and can't delete a single entry, so hide it by id. */
+    private fun dismissFailures(which: (WorkInfo) -> Boolean) {
+        val failed = runCatching { wm.getWorkInfosByTag(TAG_TRANSFER).get() }.getOrDefault(emptyList())
+            .filter { it.state == WorkInfo.State.FAILED }
+        val known = failed.map { it.id.toString() }.toSet()
+        val cleared = failed.filter(which).map { it.id.toString() }
+        prefs.update { it.copy(dismissedFailures = it.dismissedFailures.intersect(known) + cleared) }
     }
 
     fun resolveConflict(conflictId: Long, choice: ConflictResolution) {
@@ -261,8 +312,11 @@ class SyncScheduler @Inject constructor(
      * queue in order, then paused and failed items.
      */
     fun observeTransfers(): Flow<List<TransferItem>> =
-        combine(wm.getWorkInfosByTagFlow(TAG_TRANSFER), pendingDao.observeAll(), tracker.items) { infos, pending, paused ->
-            val active = infos.filter { !it.state.isFinished || it.state == WorkInfo.State.FAILED }
+        combine(
+            wm.getWorkInfosByTagFlow(TAG_TRANSFER), pendingDao.observeAll(), tracker.items,
+            prefs.settings.map { it.dismissedFailures }.distinctUntilChanged(),
+        ) { infos, pending, paused, dismissed ->
+            val active = infos.filter { !it.state.isFinished || (it.state == WorkInfo.State.FAILED && it.id.toString() !in dismissed) }
                 .mapNotNull { info -> info.toTransferItem() }
                 .filter { it.key !in paused }
                 .distinctBy { it.key }

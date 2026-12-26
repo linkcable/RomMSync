@@ -36,7 +36,9 @@ class RomDirectoryWatcher @Inject constructor(
         this.scope = scope
         stop()
         if (!prefs.current.isConfigured || !prefs.current.mirrorRomsEnabled) return
-        val dirs = platformDao.getAll().filter { it.mirrorEnabled }.map(paths::romDir).filter { it.isDirectory }
+        val dirs = platformDao.getAll().let { all ->
+            all.filter { it.mirrorEnabled }.flatMap { listOf(paths.romDir(it)) + paths.extraRomDirs(it, all) }
+        }.filter { it.isDirectory }.distinct()
         synchronized(observers) {
             for (dir in dirs) {
                 val obs = object : FileObserver(dir, MASK) {

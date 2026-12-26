@@ -10,6 +10,7 @@ import com.rommsync.app.data.remote.dto.ServerSave
 import com.rommsync.app.data.remote.dto.SyncAction
 import com.rommsync.app.data.remote.dto.SyncOperation
 import com.rommsync.app.sync.HashAndTitleIdUtil
+import com.rommsync.app.sync.RomMatching
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -81,6 +82,7 @@ object RommParsers {
     fun rom(o: JsonObject): RomManifestEntity? {
         val id = o.long("id") ?: return null
         val fsName = o.str("fs_name", "file_name") ?: return null
+        val files = o["files"] as? JsonArray
         val name = o.str("name") ?: o.str("fs_name_no_tags", "fs_name_no_ext") ?: fsName
         return RomManifestEntity(
             romId = id,
@@ -97,11 +99,13 @@ object RommParsers {
             // Prefer the server-hosted cover (works offline from the internet, e.g. Tailscale only).
             coverUrl = o.str("path_cover_large", "path_cover_small", "url_cover"),
             updatedAt = o.str("updated_at"),
-            hasMultipleFiles = o.bool("has_multiple_files") ?: o.bool("multi") ?: false,
+            // RomM 5.x reports false for folder games that contain subfolders, so count the files too.
+            hasMultipleFiles = o.bool("has_multiple_files") == true || o.bool("multi") == true || (files?.size ?: 0) > 1,
             // RomM keeps DB entries for files that vanished from its library folder; their
             // download endpoints return 404, so never queue them.
             serverFileMissing = o.bool("has_file_on_disk") == false || o.bool("missing_from_fs") == true ||
                 o.bool("is_metadata_only") == true,
+            hiddenReason = if (o.long("fs_size_bytes") == 0L && files?.isEmpty() == true) RomMatching.HIDDEN_EMPTY else null,
         )
     }
 

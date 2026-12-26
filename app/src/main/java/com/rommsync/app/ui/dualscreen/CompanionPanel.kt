@@ -106,7 +106,10 @@ fun CompanionPanel(onOpenConflicts: () -> Unit, vm: DashboardViewModel) {
             }
         }
 
-        Text("Transfers", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Transfers", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            if (s.hasFailed) com.rommsync.app.ui.components.ClearFailedButton(vm::clearFailed)
+        }
         if (s.transfers.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 EmptyState(Icons.Rounded.CloudDone, "Idle", "Queue is empty.")

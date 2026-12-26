@@ -47,6 +47,8 @@ data class RomManifestEntity(
     @ColumnInfo(defaultValue = "0") val serverFileMissing: Boolean = false,
     /** Set when a download got 404 from both RomM download routes; cleared when the server entry changes. */
     val unavailableReason: String? = null,
+    /** Set for empty entries and ones superseded by another entry; these are neither shown nor synced. */
+    val hiddenReason: String? = null,
 )
 
 /** One physical file belonging to a ROM (`files` in the RomM schema). Needed for downloads. */

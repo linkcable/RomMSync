@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SaveAlt
@@ -78,8 +79,10 @@ fun GameDetailSheet(d: DetailState, vm: LibraryViewModel, onDismiss: () -> Unit)
             r.lastError?.let { InfoRow("Last error", it) }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = { vm.forceResync(d.item) }) {
-                    Icon(Icons.Rounded.Refresh, null); Spacer(Modifier.width(6.dp)); Text("Force Re-sync")
+                val download = d.item.selectable
+                Button(onClick = { vm.forceResync(d.item); if (download) onDismiss() }) {
+                    Icon(if (download) Icons.Rounded.CloudDownload else Icons.Rounded.Refresh, null)
+                    Spacer(Modifier.width(6.dp)); Text(if (download) "Download" else "Force Re-sync")
                 }
             }
 

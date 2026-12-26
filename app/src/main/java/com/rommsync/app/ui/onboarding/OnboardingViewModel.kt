@@ -53,8 +53,8 @@ class OnboardingViewModel @Inject constructor(
 
     fun hasAllFilesAccess() = Environment.isExternalStorageManager()
 
-    fun finish() {
-        prefs.update { it.copy(onboardingComplete = true) }
+    fun finish(onlySelected: Boolean) {
+        prefs.update { it.copy(onboardingComplete = true, downloadOnlySelected = onlySelected) }
         scheduler.schedulePeriodic()
         scheduler.syncNow()
     }

@@ -33,6 +33,7 @@ class ManifestSync @Inject constructor(
      */
     suspend fun refreshRoms(pageSize: Int = PAGE_SIZE, onProgress: (Int, Int?) -> Unit = { _, _ -> }): Int {
         val seen = HashSet<Long>()
+        val empty = HashSet<Long>()
         var offset = 0
         var total: Int? = null
         while (true) {
@@ -41,6 +42,7 @@ class ManifestSync @Inject constructor(
             if (total == null) total = page.total
             romDao.mergePage(page.items, page.files)
             page.items.mapTo(seen) { it.romId }
+            page.items.filter { it.hiddenReason == RomMatching.HIDDEN_EMPTY }.mapTo(empty) { it.romId }
             offset += page.items.size
             onProgress(offset, total)
             val done = page.items.size < pageSize || (total != null && offset >= total)
@@ -48,7 +50,17 @@ class ManifestSync @Inject constructor(
         }
         val stale = romDao.allIds().filterNot { it in seen }
         stale.chunked(500).forEach { romDao.deleteByIds(it) }
+        updateHidden(empty)
         return seen.size
+    }
+
+    /** Hides empty entries and ones whose file is gone but whose game lives on in another entry. */
+    private suspend fun updateHidden(empty: Set<Long>) {
+        val roms = romDao.all().map { it.copy(hiddenReason = if (it.romId in empty) RomMatching.HIDDEN_EMPTY else null) }
+        val replaced = RomMatching.replacedIds(roms) - empty
+        roms.map { it.romId }.groupBy {
+            when (it) { in empty -> RomMatching.HIDDEN_EMPTY; in replaced -> RomMatching.HIDDEN_REPLACED; else -> null }
+        }.forEach { (reason, ids) -> ids.chunked(500).forEach { romDao.setHidden(it, reason) } }
     }
 
     companion object { const val PAGE_SIZE = 1000 }

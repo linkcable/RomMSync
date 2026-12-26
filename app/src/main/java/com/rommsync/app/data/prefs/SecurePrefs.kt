@@ -46,9 +46,18 @@ data class AppSettings(
     val approvedTransferKeys: Set<String> = emptySet(),
     /** Keys held back in the current approval request. */
     val pendingTransferKeys: Set<String> = emptySet(),
+    /** WorkManager ids of failed transfers the user cleared from the queue. A retry gets a new id. */
+    val dismissedFailures: Set<String> = emptySet(),
     /** How many ROM transfers run at once; the rest wait in order. */
     val maxConcurrentTransfers: Int = 3,
     val mirrorRomsEnabled: Boolean = true,
+    /** Syncs download only [selectedRomIds] instead of the whole library. */
+    val downloadOnlySelected: Boolean = false,
+    /**
+     * Games picked in the Library that aren't on the device yet. An id is dropped once its game
+     * arrives, so deleting the game later doesn't bring it back.
+     */
+    val selectedRomIds: Set<Long> = emptySet(),
     val uploadNewRoms: Boolean = true,
     /**
      * Saves sync only when the user taps Sync Saves, unless this is on, in which case a save sync
@@ -85,6 +94,8 @@ class SecurePrefs @Inject constructor(@ApplicationContext private val context: C
 
     val current: AppSettings get() = _settings.value
 
+    /** Synchronized: workers and the UI update different fields at the same time. */
+    @Synchronized
     fun update(transform: (AppSettings) -> AppSettings) {
         val next = transform(_settings.value)
         prefs.edit {
@@ -101,7 +112,10 @@ class SecurePrefs @Inject constructor(@ApplicationContext private val context: C
             putInt(K_MAX_TRANSFERS, next.maxConcurrentTransfers)
             putString(K_APPROVED, next.approvedTransferKeys.joinToString(","))
             putString(K_PENDING_KEYS, next.pendingTransferKeys.joinToString(","))
+            putString(K_DISMISSED, next.dismissedFailures.joinToString(","))
             putBoolean(K_MIRROR, next.mirrorRomsEnabled)
+            putBoolean(K_ONLY_SELECTED, next.downloadOnlySelected)
+            putString(K_SELECTED, next.selectedRomIds.joinToString(","))
             putBoolean(K_UPLOAD, next.uploadNewRoms)
             putBoolean(K_AUTO_SAVES, next.autoSyncSaves)
             putString(K_THEME, next.themeMode.name)
@@ -127,7 +141,10 @@ class SecurePrefs @Inject constructor(@ApplicationContext private val context: C
         maxConcurrentTransfers = prefs.getInt(K_MAX_TRANSFERS, 3).coerceIn(1, 5),
         approvedTransferKeys = prefs.getString(K_APPROVED, "").orEmpty().split(',').filter { it.isNotBlank() }.toSet(),
         pendingTransferKeys = prefs.getString(K_PENDING_KEYS, "").orEmpty().split(',').filter { it.isNotBlank() }.toSet(),
+        dismissedFailures = prefs.getString(K_DISMISSED, "").orEmpty().split(',').filter { it.isNotBlank() }.toSet(),
         mirrorRomsEnabled = prefs.getBoolean(K_MIRROR, true),
+        downloadOnlySelected = prefs.getBoolean(K_ONLY_SELECTED, false),
+        selectedRomIds = prefs.getString(K_SELECTED, "").orEmpty().split(',').mapNotNull { it.toLongOrNull() }.toSet(),
         uploadNewRoms = prefs.getBoolean(K_UPLOAD, true),
         autoSyncSaves = prefs.getBoolean(K_AUTO_SAVES, false),
         themeMode = runCatching { ThemeMode.valueOf(prefs.getString(K_THEME, null)!!) }.getOrDefault(ThemeMode.DARK),
@@ -176,7 +193,10 @@ class SecurePrefs @Inject constructor(@ApplicationContext private val context: C
         const val K_MAX_TRANSFERS = "max_concurrent_transfers"
         const val K_APPROVED = "approved_transfer_keys"
         const val K_PENDING_KEYS = "pending_transfer_keys"
+        const val K_DISMISSED = "dismissed_failures"
         const val K_MIRROR = "mirror_roms"
+        const val K_ONLY_SELECTED = "download_only_selected"
+        const val K_SELECTED = "selected_rom_ids"
         const val K_UPLOAD = "upload_new"
         const val K_AUTO_SAVES = "auto_save_sync"
         const val K_THEME = "theme"

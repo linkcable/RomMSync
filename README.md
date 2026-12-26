@@ -57,8 +57,9 @@ gradle wrapper --gradle-version 8.11.1   # once, if you don't use Android Studio
 2. Grant **All Files Access**.
 3. **Choose your ROMs folder (required).** RomMSync scans internal storage and SD cards for ROM libraries and shows
    how each RomM system maps to a sub-folder. It understands common names (`ds` for `nds`, `gc` for `ngc`, any
-   capitalization). ROM mirroring stays off until you choose a folder, and games already there are matched instead of downloaded.
-4. Tap **Start first ROM sync**. If more than 20 games or 20 GB would transfer, it waits for your OK on Home.
+   capitalization). If a system has two folders (`switch-2` and `Switch2`), games in both count as present. ROM mirroring stays off until you choose a folder, and games already there are matched instead of downloaded.
+4. **Choose what to download**: pick games yourself (**Library → Select games**), or mirror the whole library. Change it any
+   time with *Only download games I choose* in Settings. If a whole-library sync would transfer more than 20 games or 20 GB, it waits for your OK on Home.
 5. **Saves are separate.** In **Emulators**, confirm each profile's folder and switch it on, then tap **Sync Saves**.
    (Turn on *Auto-sync saves after ROMs* in Settings to have saves sync automatically.)
 
@@ -69,6 +70,10 @@ gradle wrapper --gradle-version 8.11.1   # once, if you don't use Android Studio
 * Endpoints were checked against RomM 4.9.x backend source. The negotiate schema differs between the
   RomM docs (`type`, `noop`) and client libraries (`action`, `no_op`), so both are accepted.
 * Uploaded ROMs show as *Uploading / waiting for index* until RomM's scan picks them up. They are never uploaded twice.
+* RomM keeps entries for files that are gone from its library. If the same game is there under another entry (another
+  format, or a folder), the old entry is hidden; so are empty 0-byte entries. Otherwise it shows as *Missing on Server*.
+* Folder games are downloaded file by file. RomM 5.x reports `has_multiple_files: false` for ones with subfolders, so
+  the `files` list decides.
 * A reverse proxy must allow 32 MiB request bodies (`client_max_body_size 64m;` in nginx).
 
 ## Running the demo (no real RomM needed)

@@ -48,6 +48,7 @@ import com.rommsync.app.ui.components.SyncNowButton
 import com.rommsync.app.ui.components.StopSyncButton
 import com.rommsync.app.ui.components.SyncSavesButton
 import com.rommsync.app.ui.components.BulkApprovalCard
+import com.rommsync.app.ui.components.ClearFailedButton
 import com.rommsync.app.ui.components.TransferRow
 import com.rommsync.app.ui.components.dpadFocusRing
 import com.rommsync.app.ui.components.relativeTime
@@ -104,6 +105,7 @@ fun DashboardScreen(
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SectionHeader("Transfer queue") {
+                                if (s.hasFailed) ClearFailedButton(vm::clearFailed)
                             if (s.transfers.isNotEmpty()) Text("${s.transfers.size}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         }
                         if (s.transfers.isEmpty()) {
@@ -132,6 +134,7 @@ fun DashboardScreen(
             }
             item {
                 SectionHeader("Transfer queue") {
+                                if (s.hasFailed) ClearFailedButton(vm::clearFailed)
                     if (s.transfers.isNotEmpty()) Text("${s.transfers.size}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 }
             }

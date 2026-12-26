@@ -63,6 +63,7 @@ class RomTransferWorker @AssistedInject constructor(
                 TransferDirection.DOWNLOAD -> {
                     val romId = inputData.getLong(KEY_ROM_ID, -1)
                     val file = downloader.download(romId, ::progress)
+                    scheduler.deselect(romId)
                     logger.log(SyncLogType.ROM_DOWNLOAD, title, "Downloaded to ${file.absolutePath}")
                 }
                 TransferDirection.UPLOAD -> {

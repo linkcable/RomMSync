@@ -78,6 +78,7 @@ class SyncRepository @Inject constructor(
     fun dismissBulk() = prefs.update { it.copy(pendingBulkDownload = null) }
     fun pause(item: TransferItem) = scheduler.pause(item)
     fun cancel(item: TransferItem) = scheduler.cancel(item)
+    fun clearFailed() = scheduler.clearFailed()
 
     suspend fun resume(item: TransferItem) {
         when (item.direction) {

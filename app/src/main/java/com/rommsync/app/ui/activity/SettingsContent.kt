@@ -128,7 +128,8 @@ fun SettingsContent(vm: ActivityViewModel, padding: PaddingValues) {
         item {
             SettingsCard("Sync") {
                 ToggleRow("Wi-Fi only", "Large ROM transfers wait for an unmetered network", s.wifiOnly) { v -> vm.update { it.copy(wifiOnly = v) } }
-                ToggleRow("Mirror ROMs", "Download missing ROMs from the server", s.mirrorRomsEnabled) { v -> vm.update { it.copy(mirrorRomsEnabled = v) } }
+                ToggleRow("Mirror ROMs", "Keep this device's ROMs in step with the server", s.mirrorRomsEnabled) { v -> vm.update { it.copy(mirrorRomsEnabled = v) } }
+                ToggleRow("Only download games I choose", "Pick them in the Library with Select games. Off: every sync downloads the whole library", s.downloadOnlySelected, vm::setDownloadOnlySelected)
                 ToggleRow("Upload new local ROMs", "Push ROMs the server doesn't have (deduplicated by hash)", s.uploadNewRoms) { v -> vm.update { it.copy(uploadNewRoms = v) } }
                 ToggleRow("Auto-sync saves after ROMs", "Off: saves only sync when you tap Sync Saves", s.autoSyncSaves) { v -> vm.update { it.copy(autoSyncSaves = v) } }
                 Text("Simultaneous transfers", style = MaterialTheme.typography.labelLarge)

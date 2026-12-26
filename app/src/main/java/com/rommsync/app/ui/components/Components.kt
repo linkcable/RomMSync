@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Downloading
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.HelpOutline
@@ -66,7 +67,8 @@ import com.rommsync.app.ui.theme.StatusUploading
 /** Library status → colour/icon/label. */
 enum class MirrorStatus(val label: String, val color: Color, val icon: ImageVector) {
     SYNCED("Synced", StatusSynced, Icons.Rounded.CheckCircle),
-    MISSING_LOCALLY("Missing Locally", StatusMissing, Icons.Rounded.CloudDownload),
+    MISSING_LOCALLY("Not Downloaded", StatusMissing, Icons.Rounded.CloudDownload),
+    DOWNLOADING("Downloading", StatusMissing, Icons.Rounded.Downloading),
     UPLOADING("Uploading", StatusUploading, Icons.Rounded.CloudUpload),
     UNMATCHED("Unmatched", StatusUnmatched, Icons.Rounded.HelpOutline),
     SERVER_MISSING("Missing on Server", StatusError, Icons.Rounded.CloudOff);
@@ -271,6 +273,11 @@ fun TransferRow(item: TransferItem, onPause: () -> Unit, onResume: () -> Unit, o
             }
         }
     }
+}
+
+@Composable
+fun ClearFailedButton(onClick: () -> Unit) {
+    androidx.compose.material3.TextButton(onClick = onClick) { Text("Clear failed") }
 }
 
 @Composable

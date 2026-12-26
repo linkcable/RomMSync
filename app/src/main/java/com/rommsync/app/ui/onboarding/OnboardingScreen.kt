@@ -260,7 +260,8 @@ private fun FinishStep(s: OnboardingState, vm: OnboardingViewModel, onDone: () -
         }
         Text("Saves are synced separately: after your ROMs are in place, set up your emulators in the Emulators tab and tap Sync Saves.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Button(onClick = { vm.finish(); onDone() }, modifier = Modifier.fillMaxWidth()) { Text("Start first ROM sync") }
+        Button(onClick = { vm.finish(onlySelected = true); onDone() }, modifier = Modifier.fillMaxWidth()) { Text("Let me choose which games to download") }
+        FilledTonalButton(onClick = { vm.finish(onlySelected = false); onDone() }, modifier = Modifier.fillMaxWidth()) { Text("Download my whole library") }
     }
 }
 

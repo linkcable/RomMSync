@@ -51,6 +51,19 @@ interface RomManifestDao {
     @Query("SELECT * FROM rom_manifest WHERE localPath = :path LIMIT 1")
     suspend fun byLocalPath(path: String): RomManifestEntity?
 
+    @Query("SELECT * FROM rom_manifest")
+    suspend fun all(): List<RomManifestEntity>
+
+    @Query("UPDATE rom_manifest SET hiddenReason = :reason WHERE romId IN (:romIds)")
+    suspend fun setHidden(romIds: List<Long>, reason: String?)
+
+    /** The physical file of every single-file ROM on a platform. */
+    @Query("SELECT f.* FROM rom_files f JOIN rom_manifest m ON m.romId = f.romId WHERE m.platformId = :platformId AND m.hasMultipleFiles = 0")
+    suspend fun singleFiles(platformId: Long): List<RomFileEntity>
+
+    @Query("SELECT romId FROM rom_manifest WHERE localPath IS NOT NULL")
+    suspend fun linkedIds(): List<Long>
+
     @Query("SELECT romId FROM rom_manifest")
     suspend fun allIds(): List<Long>
 
@@ -89,6 +102,8 @@ interface RomManifestDao {
             links[r.romId]?.let {
                 r.copy(
                     localPath = it.localPath, linkedAt = it.linkedAt,
+                    // Recomputed once the whole index has arrived (ManifestSync).
+                    hiddenReason = r.hiddenReason ?: it.hiddenReason,
                     // Keep a 404 verdict until the server's entry changes (e.g. after a rescan).
                     unavailableReason = if (it.updatedAt == r.updatedAt) it.unavailableReason else null,
                 )
@@ -98,10 +113,10 @@ interface RomManifestDao {
         if (files.isNotEmpty()) upsertFiles(files)
     }
 
-    @Query("SELECT romId, localPath, linkedAt, unavailableReason, updatedAt FROM rom_manifest WHERE romId IN (:ids)")
+    @Query("SELECT romId, localPath, linkedAt, unavailableReason, updatedAt, hiddenReason FROM rom_manifest WHERE romId IN (:ids)")
     suspend fun linksFor(ids: List<Long>): List<LinkProjection>
 
-    data class LinkProjection(val romId: Long, val localPath: String?, val linkedAt: Long?, val unavailableReason: String?, val updatedAt: String?)
+    data class LinkProjection(val romId: Long, val localPath: String?, val linkedAt: Long?, val unavailableReason: String?, val updatedAt: String?, val hiddenReason: String?)
 
     @Query("UPDATE rom_manifest SET unavailableReason = :reason WHERE romId = :romId")
     suspend fun setUnavailable(romId: Long, reason: String?)
@@ -111,7 +126,7 @@ interface RomManifestDao {
         SELECT COUNT(*) AS total,
                SUM(CASE WHEN localPath IS NOT NULL THEN 1 ELSE 0 END) AS mirrored,
                COALESCE(SUM(CASE WHEN localPath IS NOT NULL THEN fileSize ELSE 0 END), 0) AS mirroredBytes
-        FROM rom_manifest
+        FROM rom_manifest WHERE hiddenReason IS NULL
         """,
     )
     fun observeStats(): Flow<ManifestStats>
@@ -125,7 +140,7 @@ interface RomManifestDao {
                     WHEN m.serverFileMissing = 1 OR m.unavailableReason IS NOT NULL THEN 'SERVER_MISSING'
                     ELSE 'MISSING_LOCALLY' END AS status,
                m.unavailableReason AS lastError
-        FROM rom_manifest m
+        FROM rom_manifest m WHERE m.hiddenReason IS NULL
         UNION ALL
         SELECT NULL AS romId, l.fileName AS title, l.platformSlug AS platformSlug,
                l.fileName AS fileName, l.sizeBytes AS fileSize, NULL AS coverUrl,

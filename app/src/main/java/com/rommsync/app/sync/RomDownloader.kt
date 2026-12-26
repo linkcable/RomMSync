@@ -47,7 +47,9 @@ class RomDownloader @Inject constructor(
         val platform = platformDao.byId(rom.platformId) ?: throw IOException("Unknown platform for ${rom.title}")
         val dir = paths.romDir(platform).apply { mkdirs() }
         if (!dir.isDirectory) throw IOException("Can't create ROM folder ${dir.absolutePath}. Grant All Files Access.")
-        val dest = File(dir, safeName(rom.fileName))
+        val files = romDao.filesFor(romId)
+        val multi = rom.hasMultipleFiles && files.isNotEmpty()
+        val dest = File(dir, safeName(if (multi) rom.fileName else RomMatching.singleFileName(rom, files.singleOrNull())))
 
         // Never overwrite something already on the device (0.0.1 could re-download over a ROM it
         // hadn't matched). If it's there, just link it; the reconciler verifies content later.
@@ -57,12 +59,11 @@ class RomDownloader @Inject constructor(
             return dest
         }
 
-        val files = romDao.filesFor(romId)
-        val needed = rom.fileSize - partialBytes(dest)
+        val needed = rom.fileSize - if (multi) HashAndTitleIdUtil.dirSize(multiTemp(dest)) else partialBytes(dest)
         val free = dir.usableSpace
         if (needed + SAFETY_MARGIN > free) throw InsufficientStorageException(needed, free)
 
-        if (rom.hasMultipleFiles && files.isNotEmpty()) {
+        if (multi) {
             try {
                 downloadMulti(rom, files, dest, onProgress)
             } catch (e: ApiException) {
@@ -117,7 +118,7 @@ class RomDownloader @Inject constructor(
         dest: File,
         onProgress: (Long, Long) -> Unit,
     ) {
-        val temp = File(dest.parentFile, ".${dest.name}.rommsync-part").apply { mkdirs() }
+        val temp = multiTemp(dest).apply { mkdirs() }
         val total = files.sumOf { it.sizeBytes }
         var completedBytes = 0L
         for (f in files) {
@@ -138,6 +139,8 @@ class RomDownloader @Inject constructor(
         }
         if (dest.exists()) throw IOException("${dest.name} already exists locally; refusing to overwrite")
         if (!temp.renameTo(dest)) throw IOException("Could not finalise folder ${dest.name}")
+        // 0.0.4 and older tried to fetch folder games as one file; that partial can never be resumed.
+        File(dest.parentFile, "${dest.name}.part").takeIf { it.isFile }?.delete()
     }
 
     /**
@@ -176,17 +179,22 @@ class RomDownloader @Inject constructor(
                     done += read
                     if (done - lastReport >= REPORT_EVERY) { onProgress(done, total); lastReport = done }
                 }
-                output.fd.sync() // make sure bytes hit storage before the rename
+                // Make sure bytes hit storage before the rename. Skipped for the small files of folder
+                // games: tens of thousands of syncs on an SD card take longer than the download.
+                if (expected !in 1 until SYNC_MIN_BYTES) output.fd.sync()
                 onProgress(done, total)
             }
         }
     }
+
+    private fun multiTemp(dest: File) = File(dest.parentFile, ".${dest.name}.rommsync-part")
 
     private fun partialBytes(dest: File): Long = File(dest.parentFile, "${dest.name}.part").takeIf { it.exists() }?.length() ?: 0L
 
     private companion object {
         const val BUFFER = 256 * 1024
         const val REPORT_EVERY = 512 * 1024L
+        const val SYNC_MIN_BYTES = 4L * 1024 * 1024
         const val SAFETY_MARGIN = 256L * 1024 * 1024
         fun safeName(n: String) = n.replace('/', '_').replace('\\', '_')
     }

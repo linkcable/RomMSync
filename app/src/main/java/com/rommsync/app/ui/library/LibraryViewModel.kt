@@ -13,6 +13,8 @@ import com.rommsync.app.data.local.entity.SaveType
 import com.rommsync.app.data.local.entity.SyncStateEntity
 import com.rommsync.app.data.prefs.SecurePrefs
 import com.rommsync.app.data.remote.BaseUrlInterceptor
+import com.rommsync.app.sync.TransferDirection
+import com.rommsync.app.sync.TransferState
 import com.rommsync.app.sync.storage.StorageNode
 import com.rommsync.app.sync.storage.StorageResolver
 import com.rommsync.app.sync.worker.SyncScheduler
@@ -36,6 +38,7 @@ import javax.inject.Inject
 
 data class LibraryItem(val row: LibraryRow, val status: MirrorStatus, val coverUrl: String?) {
     val key: String get() = row.romId?.let { "r$it" } ?: "l${row.localPath}"
+    val selectable: Boolean get() = status == MirrorStatus.MISSING_LOCALLY && row.romId != null
 }
 
 data class LibraryUiState(
@@ -44,7 +47,13 @@ data class LibraryUiState(
     val platformFilter: String? = null,
     val statusFilter: MirrorStatus? = null,
     val counts: Map<MirrorStatus, Int> = emptyMap(),
-)
+    /** ROM ids ticked in selection mode; null when not selecting. */
+    val selection: Set<Long>? = null,
+    val selectedBytes: Long = 0,
+    val freeBytes: Long = 0,
+) {
+    val selectable: List<Long> get() = items.filter { it.selectable }.mapNotNull { it.row.romId }
+}
 
 /** Candidate save on disk offered in "Link Save Manually". */
 data class SaveCandidate(val node: StorageNode, val label: String)
@@ -71,21 +80,32 @@ class LibraryViewModel @Inject constructor(
     private val statusFilter = MutableStateFlow<MirrorStatus?>(null)
 
     private val allItems = combine(romDao.observeLibrary(), scheduler.observeTransfers()) { rows, transfers ->
+        val downloading = transfers.filter { it.state == TransferState.RUNNING || it.state == TransferState.QUEUED }
+            .filter { it.direction == TransferDirection.DOWNLOAD }.mapNotNull { it.romId }.toSet()
         val uploadingPaths = transfers.mapNotNull { it.localPath }.toSet()
         rows.map { r ->
             var status = MirrorStatus.of(r.status)
             if (r.localPath != null && r.localPath in uploadingPaths) status = MirrorStatus.UPLOADING
+            if (status == MirrorStatus.MISSING_LOCALLY && r.romId in downloading) status = MirrorStatus.DOWNLOADING
             LibraryItem(r, status, absoluteCover(r.coverUrl))
         }
     }
 
-    val state: StateFlow<LibraryUiState> = combine(allItems, platformFilter, statusFilter) { items, pf, sf ->
+    private val selection = MutableStateFlow<Set<Long>?>(null)
+    private val freeBytes = MutableStateFlow(0L)
+
+    val state: StateFlow<LibraryUiState> = combine(allItems, platformFilter, statusFilter, selection, freeBytes) { items, pf, sf, sel, free ->
+        // Something picked may have arrived or started downloading meanwhile.
+        val picked = sel?.let { items.filter { i -> i.selectable && i.row.romId in it } }
         LibraryUiState(
             items = items.filter { (pf == null || it.row.platformSlug == pf) && (sf == null || it.status == sf) },
             platforms = items.map { it.row.platformSlug }.filter { it.isNotBlank() }.distinct().sorted(),
             platformFilter = pf,
             statusFilter = sf,
             counts = items.filter { pf == null || it.row.platformSlug == pf }.groupingBy { it.status }.eachCount(),
+            selection = picked?.mapNotNull { it.row.romId }?.toSet(),
+            selectedBytes = picked?.sumOf { it.row.fileSize } ?: 0,
+            freeBytes = free,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryUiState())
 
@@ -106,11 +126,37 @@ class LibraryViewModel @Inject constructor(
     fun setStatus(status: MirrorStatus?) = statusFilter.update { if (it == status) null else status }
     fun open(item: LibraryItem?) { selected.value = item; _candidates.value = emptyList() }
 
+    /** Starts picking games; shows the ones that can be downloaded. */
+    fun startSelecting() {
+        statusFilter.value = MirrorStatus.MISSING_LOCALLY
+        selection.value = emptySet()
+        viewModelScope.launch(Dispatchers.IO) { freeBytes.value = File(prefs.current.romRoot).usableSpace }
+    }
+
+    fun stopSelecting() { selection.value = null; statusFilter.value = null }
+
+    fun toggle(item: LibraryItem) {
+        val id = item.row.romId?.takeIf { item.selectable } ?: return
+        selection.update { s -> s?.let { if (id in it) it - id else it + id } }
+    }
+
+    /** Ticks everything the current filters show, or clears those ticks if all are set. */
+    fun toggleAllShown() {
+        val shown = state.value.selectable.toSet()
+        selection.update { s -> s?.let { if (it.containsAll(shown)) it - shown else it + shown } }
+    }
+
+    fun downloadSelection() {
+        val ids = state.value.selection.orEmpty()
+        stopSelecting()
+        viewModelScope.launch { scheduler.downloadSelected(ids.mapNotNull { romDao.byId(it) }) }
+    }
+
     /** Force Re-sync: re-download if missing, re-hash + re-match if present, re-upload if unmatched. */
     fun forceResync(item: LibraryItem) = viewModelScope.launch {
         val r = item.row
         when {
-            r.romId != null && r.localPath == null -> romDao.byId(r.romId)?.let(scheduler::enqueueDownload)
+            r.romId != null && r.localPath == null -> romDao.byId(r.romId)?.let { scheduler.downloadSelected(listOf(it)) }
             r.localPath != null && r.romId == null -> localDao.byPath(r.localPath)?.let(scheduler::enqueueUpload)
             r.localPath != null -> {
                 localDao.delete(r.localPath) // drop cached hashes so the next scan re-verifies
