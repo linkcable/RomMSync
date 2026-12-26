@@ -19,6 +19,7 @@ import com.rommsync.app.sync.ManifestSync
 import com.rommsync.app.sync.Notifications
 import com.rommsync.app.sync.RomReconciler
 import com.rommsync.app.sync.SyncLogger
+import com.rommsync.app.sync.formatBytes
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 
@@ -60,21 +61,37 @@ class RomMirrorWorker @AssistedInject constructor(
                 manifest.refreshRoms { done, total -> phaseAsync("Fetching ROM index ($done${total?.let { "/$it" } ?: ""})") }
             }
 
-            if (settings.mirrorRomsEnabled) {
+            if (settings.mirrorRomsEnabled && !settings.romRootConfirmed) {
+                // Never mirror into a guessed location: the user must pick the ROMs folder first.
+                logger.log(SyncLogType.INFO, "ROM mirroring paused", "Choose your ROMs folder to start mirroring ROMs. Saves still sync.")
+            } else if (settings.mirrorRomsEnabled) {
                 val plan = reconciler.reconcile { phaseAsync(it) }
-                plan.toDownload.forEach(scheduler::enqueueDownload)
-                if (settings.uploadNewRoms) {
-                    plan.toUpload.forEach { local ->
+                // Drop queued downloads that are no longer needed (e.g. left over from a wrong ROM root).
+                scheduler.cancelDownloadsExcept(plan.toDownload.map { it.romId }.toSet())
+
+                // Folders are only uploaded on request: they may hold emulator data, not a game.
+                val uploads = if (settings.uploadNewRoms) plan.toUpload.filterNot { it.isDirectory } else emptyList()
+                val count = plan.toDownload.size + uploads.size
+                val bytes = plan.toDownload.sumOf { it.fileSize } + uploads.sumOf { it.sizeBytes }
+                val needsApproval = (count > BULK_MAX_ITEMS || bytes > BULK_MAX_BYTES) && !prefs.current.bulkDownloadApproved
+                if (needsApproval) {
+                    prefs.update { it.copy(pendingBulkDownload = "${plan.toDownload.size}|${uploads.size}|$bytes") }
+                    logger.log(SyncLogType.INFO, "Large sync needs your OK",
+                        "${plan.toDownload.size} downloads and ${uploads.size} uploads (${bytes.formatBytes()}) are waiting for approval on the Home screen")
+                } else {
+                    plan.toDownload.forEach(scheduler::enqueueDownload)
+                    uploads.forEach { local ->
                         localDao.setStatus(local.path, LocalRomStatus.UPLOAD_QUEUED)
                         scheduler.enqueueUpload(local)
+                    }
+                    // Approval covers one pass only.
+                    prefs.update { it.copy(bulkDownloadApproved = false, pendingBulkDownload = null) }
+                    if (count > 0 || manual) {
+                        logger.log(SyncLogType.INFO, "Library reconciled", "${plan.toDownload.size} to download, ${uploads.size} to upload")
                     }
                 }
                 // Re-queue uploads interrupted by a crash/reboot.
                 localDao.byStatus(LocalRomStatus.UPLOADING).forEach(scheduler::enqueueUpload)
-                if (plan.toDownload.isNotEmpty() || plan.toUpload.isNotEmpty() || manual) {
-                    logger.log(SyncLogType.INFO, "Library reconciled",
-                        "${plan.toDownload.size} to download, ${if (settings.uploadNewRoms) plan.toUpload.size else 0} to upload")
-                }
             }
             prefs.update { it.copy(lastSyncAt = System.currentTimeMillis()) }
             return Result.success()
@@ -84,7 +101,8 @@ class RomMirrorWorker @AssistedInject constructor(
             logger.error("Library sync failed", t)
             return if (t.isTransient() && runAttemptCount < 5) Result.retry() else Result.failure()
         } finally {
-            if (settings.saveSyncEnabled) scheduler.syncSaves()
+            // Don't chain a save sync if the user pressed Stop syncing.
+            if (settings.autoSyncSaves && !isStopped) scheduler.syncSaves()
         }
     }
 
@@ -99,6 +117,9 @@ class RomMirrorWorker @AssistedInject constructor(
     }
 
     companion object {
+        /** Above either limit, a sync pass waits for the user's OK before transferring. */
+        const val BULK_MAX_ITEMS = 20
+        const val BULK_MAX_BYTES = 20L * 1024 * 1024 * 1024
         const val KEY_MANUAL = "manual"
         const val KEY_SKIP_MANIFEST = "skip_manifest"
     }

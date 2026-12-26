@@ -56,6 +56,7 @@ object Routes {
     const val ACTIVITY = "activity"
     const val CONFLICTS = "conflicts"
     const val CONFLICT = "conflict/{id}"
+    const val ROM_ROOT = "rom_root"
     fun conflict(id: Long) = "conflict/$id"
 }
 
@@ -78,6 +79,8 @@ fun AppNavigation(
     onboarded: Boolean,
     conflictCount: Int,
     companionActive: Boolean,
+    /** Set for installs that never chose a ROMs folder (upgrades from 0.0.1). */
+    needsRomRoot: Boolean = false,
 ) {
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
@@ -97,6 +100,12 @@ fun AppNavigation(
             KeyEvent.KEYCODE_BUTTON_R1 -> { go(TABS[(idx + 1) % TABS.size].route); true }
             KeyEvent.KEYCODE_BUTTON_L1 -> { go(TABS[(idx - 1 + TABS.size) % TABS.size].route); true }
             else -> false
+        }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(needsRomRoot, route) {
+        if (needsRomRoot && route != null && route != Routes.ROM_ROOT && route != Routes.ONBOARDING) {
+            nav.navigate(Routes.ROM_ROOT) { launchSingleTop = true }
         }
     }
 
@@ -139,6 +148,11 @@ fun AppNavigation(
                 }
                 composable(Routes.HOME) {
                     DashboardScreen(padding, onOpenConflicts = { nav.navigate(Routes.CONFLICTS) }, companionActive = companionActive)
+                }
+                composable(Routes.ROM_ROOT) {
+                    com.rommsync.app.ui.romroot.RomRootScreen(onDone = {
+                        nav.navigate(Routes.HOME) { popUpTo(Routes.ROM_ROOT) { inclusive = true } }
+                    })
                 }
                 composable(Routes.LIBRARY) { LibraryScreen(padding) }
                 composable(Routes.EMULATORS) { EmulatorsScreen(padding) }

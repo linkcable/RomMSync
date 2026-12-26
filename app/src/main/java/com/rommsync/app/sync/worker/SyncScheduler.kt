@@ -123,6 +123,32 @@ class SyncScheduler @Inject constructor(
         wm.enqueueUniqueWork(key, ExistingWorkPolicy.KEEP, req)
     }
 
+    /**
+     * "Stop syncing": cancels the running sync pass and every queued/running transfer. Partial
+     * downloads keep their `.part` files, so the next Sync Now resumes instead of restarting.
+     * Scheduled background syncs stay scheduled (change the interval to Manual to stop those).
+     */
+    fun stopAll() {
+        wm.cancelUniqueWork(WORK_SYNC_NOW)
+        wm.cancelUniqueWork(WORK_LOCAL_SCAN)
+        wm.cancelUniqueWork(WORK_SAVES)
+        wm.cancelAllWorkByTag(TAG_TRANSFER)
+        // A periodic pass may be mid-run: cancel it, then put the schedule back for later.
+        wm.cancelUniqueWork(WORK_PERIODIC)
+        schedulePeriodic()
+        tracker.clear()
+    }
+
+    /** Cancels queued ROM downloads whose ROM isn't in [keep] (stale plans from earlier runs). */
+    fun cancelDownloadsExcept(keep: Set<Long>) {
+        val infos = runCatching { wm.getWorkInfosByTag(TAG_TRANSFER).get() }.getOrDefault(emptyList())
+        infos.filter { !it.state.isFinished }.forEach { info ->
+            val key = info.tags.firstOrNull { it.startsWith(TAG_KEY) }?.removePrefix(TAG_KEY) ?: return@forEach
+            val romId = key.removePrefix("dl-").toLongOrNull()
+            if (key.startsWith("dl-") && romId != null && romId !in keep) wm.cancelUniqueWork(key)
+        }
+    }
+
     /** Pausing cancels the worker but keeps the `.part` file, so resuming continues via Range. */
     fun pause(item: TransferItem) {
         wm.cancelUniqueWork(item.key)

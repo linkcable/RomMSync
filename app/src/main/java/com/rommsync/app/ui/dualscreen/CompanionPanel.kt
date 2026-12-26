@@ -36,6 +36,10 @@ import com.rommsync.app.sync.formatBytes
 import com.rommsync.app.ui.components.EmptyState
 import com.rommsync.app.ui.components.StatusPill
 import com.rommsync.app.ui.components.SyncNowButton
+import com.rommsync.app.ui.components.StopSyncButton
+import com.rommsync.app.ui.components.SyncSavesButton
+import com.rommsync.app.ui.components.BulkApprovalCard
+import androidx.compose.foundation.layout.height
 import com.rommsync.app.ui.components.TransferRow
 import com.rommsync.app.ui.components.relativeTime
 import com.rommsync.app.ui.dashboard.DashboardViewModel
@@ -86,8 +90,14 @@ fun CompanionPanel(onOpenConflicts: () -> Unit, vm: DashboardViewModel) {
             }
         }
 
+        s.pendingBulk?.let { (dl, ul, bytes) -> BulkApprovalCard(dl, ul, bytes, onApprove = vm::approveBulk, onDismiss = vm::dismissBulk) }
+
         Row(verticalAlignment = Alignment.CenterVertically) {
-            SyncNowButton(running = s.syncing, phase = s.phase, onClick = vm::syncNow, size = 132.dp)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                SyncNowButton(running = s.syncing, phase = s.phase, onClick = vm::syncNow, size = 132.dp)
+                Spacer(Modifier.height(8.dp)); SyncSavesButton(vm::syncSaves)
+                if (s.active) { Spacer(Modifier.height(6.dp)); StopSyncButton(vm::stopAll) }
+            }
             Spacer(Modifier.width(16.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 MiniStat("${s.stats.mirrored}/${s.stats.total}", "games mirrored")

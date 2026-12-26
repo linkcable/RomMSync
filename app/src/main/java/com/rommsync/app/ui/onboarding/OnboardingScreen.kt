@@ -75,7 +75,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import com.rommsync.app.sync.storage.StorageResolver
 import com.rommsync.app.ui.theme.StatusError
 import com.rommsync.app.ui.theme.StatusSynced
 
@@ -99,6 +98,7 @@ fun OnboardingScreen(onDone: () -> Unit, vm: OnboardingViewModel = hiltViewModel
                     when (step) {
                         0 -> ServerStep(s, vm)
                         1 -> StorageStep(vm)
+                        2 -> RomFolderStep(vm)
                         else -> FinishStep(s, vm, onDone)
                     }
                 }
@@ -133,7 +133,7 @@ private fun isPrivateHost(url: String): Boolean {
 @Composable
 private fun StepDots(step: Int) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        repeat(3) { i ->
+        repeat(4) { i ->
             Box(Modifier.size(width = if (i == step) 28.dp else 10.dp, height = 10.dp).clip(CircleShape)
                 .background(if (i <= step) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest))
         }
@@ -218,28 +218,39 @@ private fun StorageStep(vm: OnboardingViewModel) {
     }
 }
 
+/**
+ * Required: the ROMs folder. Without an explicit choice the app would have to guess, and a wrong
+ * guess means re-downloading the whole library (the 0.0.1 bug).
+ */
+@Composable
+private fun RomFolderStep(vm: OnboardingViewModel) {
+    val romVm: com.rommsync.app.ui.romroot.RomRootViewModel = hiltViewModel()
+    val rs by romVm.state.collectAsStateWithLifecycle()
+    StepLayout(header = {
+        Header(
+            Icons.Rounded.FolderOpen, "Your ROMs folder",
+            "Choose the folder that holds your system folders (gba, switch, ps2…). Games already there are matched to your RomM library instead of being downloaded again.",
+        )
+    }) {
+        com.rommsync.app.ui.romroot.RomRootPicker(romVm)
+        Button(onClick = { romVm.confirm(); vm.goTo(3) }, enabled = rs.selected != null, modifier = Modifier.fillMaxWidth()) {
+            Text(if (rs.selected == null) "Choose a folder to continue" else "Use this folder")
+        }
+        TextButton(onClick = { romVm.skipRomMirroring(); vm.goTo(3) }, modifier = Modifier.fillMaxWidth()) {
+            Text("Only sync saves (no ROM mirroring)")
+        }
+    }
+}
+
 @Composable
 private fun FinishStep(s: OnboardingState, vm: OnboardingViewModel, onDone: () -> Unit) {
     val context = LocalContext.current
     var tick by remember { mutableIntStateOf(0) }
     val notifOk = remember(tick) { ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED }
     val notif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        uri?.let(StorageResolver::treeUriToPath)?.let(vm::setRomRoot)
-    }
     StepLayout(header = {
-        Header(Icons.Rounded.NotificationsActive, "Almost done", "Pick where your ROMs live and allow notifications so save conflicts reach you.")
+        Header(Icons.Rounded.NotificationsActive, "Almost done", "Allow notifications so save conflicts reach you, then start the first sync.")
     }) {
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer), shape = RoundedCornerShape(16.dp)) {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("ROM root folder", style = MaterialTheme.typography.titleSmall)
-                    Text(s.romRoot, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("Each platform goes into a subfolder named like RomM's (gba, switch, ps2…).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                FilledTonalButton(onClick = { picker.launch(null) }) { Icon(Icons.Rounded.FolderOpen, null) }
-            }
-        }
         if (!notifOk) {
             Button(onClick = { notif.launch(Manifest.permission.POST_NOTIFICATIONS) }, modifier = Modifier.fillMaxWidth()) { Text("Allow notifications") }
         } else {
@@ -247,9 +258,9 @@ private fun FinishStep(s: OnboardingState, vm: OnboardingViewModel, onDone: () -
                 Icon(Icons.Rounded.CheckCircle, null, tint = StatusSynced); Spacer(Modifier.width(8.dp)); Text("Notifications on")
             }
         }
-        Text("Emulator save profiles start switched off. Turn each one on in the Emulators tab after checking its folder.",
+        Text("Saves are synced separately: after your ROMs are in place, set up your emulators in the Emulators tab and tap Sync Saves.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Button(onClick = { vm.finish(); onDone() }, modifier = Modifier.fillMaxWidth()) { Text("Start first sync") }
+        Button(onClick = { vm.finish(); onDone() }, modifier = Modifier.fillMaxWidth()) { Text("Start first ROM sync") }
     }
 }
 

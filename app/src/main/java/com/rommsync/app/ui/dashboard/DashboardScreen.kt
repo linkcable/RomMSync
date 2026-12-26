@@ -45,6 +45,9 @@ import com.rommsync.app.ui.components.EmptyState
 import com.rommsync.app.ui.components.SectionHeader
 import com.rommsync.app.ui.components.StatusPill
 import com.rommsync.app.ui.components.SyncNowButton
+import com.rommsync.app.ui.components.StopSyncButton
+import com.rommsync.app.ui.components.SyncSavesButton
+import com.rommsync.app.ui.components.BulkApprovalCard
 import com.rommsync.app.ui.components.TransferRow
 import com.rommsync.app.ui.components.dpadFocusRing
 import com.rommsync.app.ui.components.relativeTime
@@ -80,13 +83,25 @@ fun DashboardScreen(
                 ConflictBanner(s.conflicts, onOpenConflicts)
             }
         }
+        s.pendingBulk?.let { (dl, ul, bytes) ->
+            item { BulkApprovalCard(dl, ul, bytes, onApprove = vm::approveBulk, onDismiss = vm::dismissBulk) }
+        }
+        if (s.settings.mirrorRomsEnabled && !s.settings.romRootConfirmed) {
+            item {
+                Text("ROM mirroring is paused until you choose your ROMs folder.", style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.tertiary)
+            }
+        }
         item { HeroCard(s, onRetry = vm::refreshServer) }
         if (!companionActive && landscape) {
             // Single-screen landscape: ring on the left, live queue beside it, both above the fold.
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                    SyncNowButton(running = s.syncing, phase = s.phase, onClick = vm::syncNow, size = 156.dp,
-                        modifier = Modifier.padding(end = 24.dp, top = 8.dp).width(180.dp))
+                    Column(Modifier.padding(end = 24.dp, top = 8.dp).width(180.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        SyncNowButton(running = s.syncing, phase = s.phase, onClick = vm::syncNow, size = 156.dp)
+                        Spacer(Modifier.height(10.dp)); SyncSavesButton(vm::syncSaves)
+                        if (s.active) { Spacer(Modifier.height(8.dp)); StopSyncButton(vm::stopAll) }
+                    }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SectionHeader("Transfer queue") {
                             if (s.transfers.isNotEmpty()) Text("${s.transfers.size}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -106,8 +121,13 @@ fun DashboardScreen(
             }
         } else if (!companionActive) {
             item {
-                Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     SyncNowButton(running = s.syncing, phase = s.phase, onClick = vm::syncNow)
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SyncSavesButton(vm::syncSaves)
+                        if (s.active) StopSyncButton(vm::stopAll)
+                    }
                 }
             }
             item {

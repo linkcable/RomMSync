@@ -117,7 +117,6 @@ class LibraryViewModel @Inject constructor(
                 scheduler.scheduleLocalScan()
             }
         }
-        scheduler.syncSaves()
     }
 
     /** Lists files/folders in the profile's save root that could belong to this game. */

@@ -27,7 +27,15 @@ data class DashboardState(
     val syncing: Boolean = false,
     val phase: String? = null,
     val recent: List<com.rommsync.app.data.local.entity.SyncLogEntity> = emptyList(),
-)
+) {
+    /** Something is running or queued, so "Stop syncing" is meaningful. */
+    val active: Boolean get() = syncing || transfers.any { it.state == com.rommsync.app.sync.TransferState.RUNNING || it.state == com.rommsync.app.sync.TransferState.QUEUED }
+
+    /** A large sync waiting for approval: (downloads, uploads, bytes). */
+    val pendingBulk: Triple<Int, Int, Long>? get() = settings.pendingBulkDownload?.split('|')?.let { p ->
+        if (p.size == 3) Triple(p[0].toIntOrNull() ?: 0, p[1].toIntOrNull() ?: 0, p[2].toLongOrNull() ?: 0L) else null
+    }
+}
 
 @HiltViewModel
 class DashboardViewModel @Inject constructor(
@@ -52,6 +60,10 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun syncNow() = repo.syncNow()
+    fun stopAll() = repo.stopAll()
+    fun syncSaves() = repo.syncSaves()
+    fun approveBulk() = repo.approveBulk()
+    fun dismissBulk() = repo.dismissBulk()
     fun refreshServer() = viewModelScope.launch { repo.checkServer() }
     fun pause(t: TransferItem) = repo.pause(t)
     fun cancel(t: TransferItem) = repo.cancel(t)

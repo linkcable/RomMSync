@@ -55,9 +55,14 @@ gradle wrapper --gradle-version 8.11.1   # once, if you don't use Android Studio
 
 1. Enter your RomM URL (LAN, reverse proxy or Tailscale) and a **Client API Token** (`rmm_…`), then tap **Test Connection**.
 2. Grant **All Files Access**.
-3. Choose the ROM root folder. Each platform goes into `<root>/<fs_slug>` to match RomM, and you can override this per platform in Settings.
-4. In **Emulators**, confirm each profile's folder. Use the folder picker for anything under `Android/data/`. Then switch it on.
-   All seed profiles start **off**. The Peanuts Native path is a placeholder.
+3. **Choose your ROMs folder (required).** RomMSync scans internal storage and SD cards for ROM libraries and shows
+   how each RomM system maps to a sub-folder. It understands common names (`ds` for `nds`, `gc` for `ngc`, any
+   capitalization). ROM mirroring stays off until you choose a folder, and games already there are matched instead of downloaded.
+4. Tap **Start first ROM sync**. If more than 20 games or 20 GB would transfer, it waits for your OK on Home.
+5. **Saves are separate.** In **Emulators**, confirm each profile's folder and switch it on, then tap **Sync Saves**.
+   (Turn on *Auto-sync saves after ROMs* in Settings to have saves sync automatically.)
+
+**Stop syncing** (under the ring) cancels the current sync and all queued transfers. Partial downloads resume next time.
 
 ## RomM compatibility notes
 

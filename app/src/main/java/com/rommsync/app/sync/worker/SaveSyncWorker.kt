@@ -28,7 +28,7 @@ class SaveSyncWorker @AssistedInject constructor(
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
-        if (!prefs.current.isConfigured || !prefs.current.saveSyncEnabled) return Result.success()
+        if (!prefs.current.isConfigured) return Result.success()
         runCatching { setForeground(getForegroundInfo()) }
         return try {
             val r = engine.syncAll { setProgressAsync(workDataOf(SyncScheduler.KEY_PHASE to it)) }

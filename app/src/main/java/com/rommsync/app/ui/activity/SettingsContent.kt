@@ -95,7 +95,7 @@ fun SettingsContent(vm: ActivityViewModel, padding: PaddingValues) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         val path = uri?.let(StorageResolver::treeUriToPath)
         if (path != null) {
-            if (pickingRoot) vm.update { it.copy(romRoot = path) } else pickingFor?.let { vm.setPlatformDir(it, path) }
+            if (pickingRoot) vm.update { it.copy(romRoot = path, romRootConfirmed = true) } else pickingFor?.let { vm.setPlatformDir(it, path) }
         }
         pickingFor = null; pickingRoot = false
     }
@@ -130,7 +130,7 @@ fun SettingsContent(vm: ActivityViewModel, padding: PaddingValues) {
                 ToggleRow("Wi-Fi only", "Large ROM transfers wait for an unmetered network", s.wifiOnly) { v -> vm.update { it.copy(wifiOnly = v) } }
                 ToggleRow("Mirror ROMs", "Download missing ROMs from the server", s.mirrorRomsEnabled) { v -> vm.update { it.copy(mirrorRomsEnabled = v) } }
                 ToggleRow("Upload new local ROMs", "Push ROMs the server doesn't have (deduplicated by hash)", s.uploadNewRoms) { v -> vm.update { it.copy(uploadNewRoms = v) } }
-                ToggleRow("Sync saves", "Run save sync after each library sync", s.saveSyncEnabled) { v -> vm.update { it.copy(saveSyncEnabled = v) } }
+                ToggleRow("Auto-sync saves after ROMs", "Off: saves only sync when you tap Sync Saves", s.autoSyncSaves) { v -> vm.update { it.copy(autoSyncSaves = v) } }
                 Text("Background sync interval", style = MaterialTheme.typography.labelLarge)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(INTERVALS) { (h, label) ->

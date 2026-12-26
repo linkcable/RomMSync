@@ -60,6 +60,16 @@ class SyncRepository @Inject constructor(
     }
 
     fun syncNow() = scheduler.syncNow()
+    fun stopAll() = scheduler.stopAll()
+    fun syncSaves() = scheduler.syncSaves()
+
+    /** Approves the held-back large sync for one pass and runs it. */
+    fun approveBulk() {
+        prefs.update { it.copy(bulkDownloadApproved = true, pendingBulkDownload = null) }
+        scheduler.syncNow()
+    }
+
+    fun dismissBulk() = prefs.update { it.copy(pendingBulkDownload = null) }
     fun pause(item: TransferItem) = scheduler.pause(item)
     fun cancel(item: TransferItem) = scheduler.cancel(item)
 

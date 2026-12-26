@@ -68,13 +68,11 @@ class EmulatorsViewModel @Inject constructor(
 
     fun toggle(p: EmulatorProfileEntity, enabled: Boolean) = viewModelScope.launch {
         dao.setEnabled(p.profileId, enabled)
-        if (enabled) scheduler.syncSaves()
     }
 
     fun save(p: EmulatorProfileEntity) = viewModelScope.launch {
         dao.upsert(p)
         refresh.value++
-        if (p.enabled) scheduler.syncSaves()
     }
 
     fun delete(p: EmulatorProfileEntity) = viewModelScope.launch { dao.delete(p.profileId) }

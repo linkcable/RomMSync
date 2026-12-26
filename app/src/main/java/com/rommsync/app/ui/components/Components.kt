@@ -31,6 +31,8 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -155,7 +157,7 @@ fun SyncNowButton(running: Boolean, onClick: () -> Unit, modifier: Modifier = Mo
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Rounded.Sync, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(34.dp))
                     Text(
-                        if (running) "Syncing" else "Sync Now",
+                        if (running) "Syncing" else "Sync ROMs",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
@@ -165,6 +167,55 @@ fun SyncNowButton(running: Boolean, onClick: () -> Unit, modifier: Modifier = Mo
         if (running && phase != null) {
             Spacer(Modifier.height(8.dp))
             Text(phase, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** Runs save sync on demand (saves are kept separate from ROM syncs). */
+@Composable
+fun SyncSavesButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    androidx.compose.material3.FilledTonalButton(onClick = onClick, modifier = modifier, enabled = enabled) {
+        Icon(androidx.compose.material.icons.Icons.Rounded.Save, null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Sync Saves")
+    }
+}
+
+/** Cancels the running sync and all queued transfers. Partial downloads resume next time. */
+@Composable
+fun StopSyncButton(onStop: () -> Unit, modifier: Modifier = Modifier) {
+    androidx.compose.material3.OutlinedButton(
+        onClick = onStop,
+        modifier = modifier,
+        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+    ) {
+        Icon(androidx.compose.material.icons.Icons.Rounded.Stop, null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Stop syncing")
+    }
+}
+
+/** Shown when a sync pass would transfer a lot; nothing moves until the user approves. */
+@Composable
+fun BulkApprovalCard(downloads: Int, uploads: Int, bytes: Long, onApprove: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    androidx.compose.material3.Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = StatusUploading.copy(alpha = 0.14f)),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Large sync waiting for your OK", style = MaterialTheme.typography.titleSmall)
+            val parts = listOfNotNull(
+                downloads.takeIf { it > 0 }?.let { "$it to download" },
+                uploads.takeIf { it > 0 }?.let { "$it to upload" },
+            ).joinToString(" and ")
+            Text("$parts (${bytes.formatBytes()}). Check the Library first if that looks wrong; nothing transfers until you approve.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.Button(onClick = onApprove) { Text("Sync all") }
+                androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Not now") }
+            }
         }
     }
 }

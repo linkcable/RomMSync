@@ -34,6 +34,7 @@ class RomTransferWorker @AssistedInject constructor(
     private val localDao: LocalRomDao,
     private val notifications: Notifications,
     private val logger: SyncLogger,
+    private val prefs: com.rommsync.app.data.prefs.SecurePrefs,
 ) : CoroutineWorker(context, params) {
 
     private val key = inputData.getString(KEY_KEY).orEmpty()
@@ -45,6 +46,8 @@ class RomTransferWorker @AssistedInject constructor(
     private var lastUiUpdate = 0L
 
     override suspend fun doWork(): Result {
+        // Defense in depth: never move ROMs before the user has confirmed where they live.
+        if (!prefs.current.romRootConfirmed) return Result.success()
         runCatching { setForeground(foreground(0f, "Starting…")) }
         return try {
             when (direction) {

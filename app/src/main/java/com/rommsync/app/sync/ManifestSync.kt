@@ -53,25 +53,3 @@ class ManifestSync @Inject constructor(
 
     companion object { const val PAGE_SIZE = 1000 }
 }
-
-/** Resolves where each platform's ROMs live on this device. */
-@Singleton
-class LocalPaths @Inject constructor(private val prefs: SecurePrefs) {
-    fun romDir(platform: PlatformEntity): File =
-        File(platform.localRomDir ?: File(prefs.current.romRoot, platform.fsSlug).absolutePath)
-
-    /** Files we never treat as ROMs. */
-    fun isIgnored(f: File): Boolean {
-        val n = f.name
-        if (n.startsWith('.') || n.endsWith(".part") || n.contains(".rommsync-")) return true
-        val ext = f.extension.lowercase()
-        return f.isFile && ext in IGNORED_EXTENSIONS
-    }
-
-    private companion object {
-        val IGNORED_EXTENSIONS = setOf(
-            "txt", "nfo", "md", "pdf", "jpg", "jpeg", "png", "gif", "webp", "bmp", "xml", "json",
-            "db", "ini", "cfg", "log", "dat", "srm", "sav", "state", "mcr", "bak", "tmp", "lnk", "url",
-        )
-    }
-}

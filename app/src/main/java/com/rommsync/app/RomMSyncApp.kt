@@ -41,6 +41,11 @@ class RomMSyncApp : Application(), Configuration.Provider, ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         notifications.createChannels()
+        // Until the user has chosen a ROMs folder, drop any queued ROM transfers (e.g. the
+        // full-library download 0.0.1 started into a guessed folder) before WorkManager resumes them.
+        if (!prefs.current.romRootConfirmed) {
+            androidx.work.WorkManager.getInstance(this).cancelAllWorkByTag(SyncScheduler.TAG_TRANSFER)
+        }
         appScope.launch {
             runCatching { seeder.seedIfNeeded() }
             scheduler.schedulePeriodic()

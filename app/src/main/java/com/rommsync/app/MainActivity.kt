@@ -74,6 +74,7 @@ class MainActivity : ComponentActivity() {
                     onboarded = settings.onboardingComplete,
                     conflictCount = conflicts,
                     companionActive = companionActive,
+                    needsRomRoot = settings.onboardingComplete && settings.mirrorRomsEnabled && !settings.romRootConfirmed,
                 )
             }
         }

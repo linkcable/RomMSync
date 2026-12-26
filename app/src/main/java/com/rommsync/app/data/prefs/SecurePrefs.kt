@@ -33,9 +33,23 @@ data class AppSettings(
     val wifiOnly: Boolean = true,
     val syncIntervalHours: Int = 6,
     val romRoot: String = DEFAULT_ROM_ROOT,
+    /**
+     * False until the user explicitly picks a ROMs folder. ROM mirroring is blocked until then, so
+     * a wrong default can never trigger a full-library download (0.0.1 bug).
+     */
+    val romRootConfirmed: Boolean = false,
+    /** One-shot approval for a sync that would download more than the bulk threshold. */
+    val bulkDownloadApproved: Boolean = false,
+    /** Set when a sync was held back for approval: "count|bytes". */
+    val pendingBulkDownload: String? = null,
     val mirrorRomsEnabled: Boolean = true,
     val uploadNewRoms: Boolean = true,
-    val saveSyncEnabled: Boolean = true,
+    /**
+     * Saves sync only when the user taps Sync Saves, unless this is on, in which case a save sync
+     * also follows every ROM sync (including background ones). New key so 0.0.1's default-on
+     * value doesn't carry over.
+     */
+    val autoSyncSaves: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.DARK,
     val dynamicColor: Boolean = false,
     val screenMode: ScreenMode = ScreenMode.DUAL,
@@ -75,9 +89,12 @@ class SecurePrefs @Inject constructor(@ApplicationContext private val context: C
             putBoolean(K_WIFI, next.wifiOnly)
             putInt(K_INTERVAL, next.syncIntervalHours)
             putString(K_ROM_ROOT, next.romRoot)
+            putBoolean(K_ROOT_OK, next.romRootConfirmed)
+            putBoolean(K_BULK_OK, next.bulkDownloadApproved)
+            putString(K_BULK_PENDING, next.pendingBulkDownload)
             putBoolean(K_MIRROR, next.mirrorRomsEnabled)
             putBoolean(K_UPLOAD, next.uploadNewRoms)
-            putBoolean(K_SAVES, next.saveSyncEnabled)
+            putBoolean(K_AUTO_SAVES, next.autoSyncSaves)
             putString(K_THEME, next.themeMode.name)
             putBoolean(K_DYNAMIC, next.dynamicColor)
             putString(K_SCREEN, next.screenMode.name)
@@ -95,9 +112,12 @@ class SecurePrefs @Inject constructor(@ApplicationContext private val context: C
         wifiOnly = prefs.getBoolean(K_WIFI, true),
         syncIntervalHours = prefs.getInt(K_INTERVAL, 6),
         romRoot = prefs.getString(K_ROM_ROOT, null) ?: AppSettings.DEFAULT_ROM_ROOT,
+        romRootConfirmed = prefs.getBoolean(K_ROOT_OK, false),
+        bulkDownloadApproved = prefs.getBoolean(K_BULK_OK, false),
+        pendingBulkDownload = prefs.getString(K_BULK_PENDING, null),
         mirrorRomsEnabled = prefs.getBoolean(K_MIRROR, true),
         uploadNewRoms = prefs.getBoolean(K_UPLOAD, true),
-        saveSyncEnabled = prefs.getBoolean(K_SAVES, true),
+        autoSyncSaves = prefs.getBoolean(K_AUTO_SAVES, false),
         themeMode = runCatching { ThemeMode.valueOf(prefs.getString(K_THEME, null)!!) }.getOrDefault(ThemeMode.DARK),
         dynamicColor = prefs.getBoolean(K_DYNAMIC, false),
         screenMode = runCatching { ScreenMode.valueOf(prefs.getString(K_SCREEN, null)!!) }.getOrDefault(ScreenMode.DUAL),
@@ -138,9 +158,12 @@ class SecurePrefs @Inject constructor(@ApplicationContext private val context: C
         const val K_WIFI = "wifi_only"
         const val K_INTERVAL = "interval_h"
         const val K_ROM_ROOT = "rom_root"
+        const val K_ROOT_OK = "rom_root_confirmed"
+        const val K_BULK_OK = "bulk_download_approved"
+        const val K_BULK_PENDING = "bulk_download_pending"
         const val K_MIRROR = "mirror_roms"
         const val K_UPLOAD = "upload_new"
-        const val K_SAVES = "save_sync"
+        const val K_AUTO_SAVES = "auto_save_sync"
         const val K_THEME = "theme"
         const val K_DYNAMIC = "dynamic_color"
         const val K_SCREEN = "screen_mode"

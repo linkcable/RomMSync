@@ -59,11 +59,19 @@ class RomReconciler @Inject constructor(
             }
             if (seenPaths.isNotEmpty()) localDao.pruneMissing(platform.platformId, seenPaths) else localDao.clearPlatform(platform.platformId)
 
-            // Links whose file vanished (user deleted it) are cleared so the ROM is pulled again.
-            server.filter { it.localPath != null && !File(it.localPath).exists() }.forEach { romDao.unlinkPath(it.localPath!!) }
+            // Clear links whose file vanished, or that point outside this platform's folder (e.g. the
+            // ROM root moved from internal storage to the SD card). The scan above re-links them.
+            val dirPath = dir.absolutePath.trimEnd('/') + "/"
+            server.filter { it.localPath != null && (!File(it.localPath).exists() || !it.localPath.startsWith(dirPath)) }
+                .forEach { romDao.unlinkPath(it.localPath!!) }
+            // Re-run the scan's links for files in this folder (the unlink above may have cleared them).
+            localDao.byPlatform(platform.platformId).filter { it.romId != null && it.path.startsWith(dirPath) && File(it.path).exists() }
+                .forEach { l -> romDao.unlinkPath(l.path); romDao.linkLocal(l.romId!!, l.path) }
 
+            val localKeys = entries.map { LocalPaths.nameKey(it.name) }.toSet()
             val refreshed = romDao.byPlatform(platform.platformId)
-            refreshed.filter { it.localPath == null && !File(dir, it.fileName).exists() }.forEach { toDownload += it }
+            refreshed.filter { it.localPath == null && !File(dir, it.fileName).exists() && LocalPaths.nameKey(it.fileName) !in localKeys }
+                .forEach { toDownload += it }
         }
         return ReconcilePlan(toDownload, toUpload)
     }
@@ -90,9 +98,21 @@ class RomReconciler @Inject constructor(
             fileName = f.name, isDirectory = f.isDirectory, sizeBytes = size, lastModified = mtime,
         )).copy(sizeBytes = size, lastModified = mtime, scannedAt = System.currentTimeMillis())
 
-        // 2. Name + size.
-        server.firstOrNull { it.fileName == f.name && (it.fileSize == size || it.fileSize == 0L) }?.let {
+        // 2. Name + size (exact name first, then accent/case-insensitive: "Pokémon" vs "Pokemon").
+        server.firstOrNull { it.fileName == f.name && (it.fileSize == size || it.fileSize == 0L || f.isDirectory) }?.let {
             return link(entity, it, null)
+        }
+        val key = LocalPaths.nameKey(f.name)
+        server.firstOrNull { LocalPaths.nameKey(it.fileName) == key && (it.fileSize == size || it.fileSize == 0L || f.isDirectory) }?.let {
+            return link(entity, it, if (it.fileName != f.name) "same game, file name differs only in accents/case" else null)
+        }
+        // Folder games (multi-file Switch titles etc.): match the folder name against the server
+        // ROM's name without extension; folders can also hold emulator data, so sizes can't match.
+        if (f.isDirectory) {
+            server.firstOrNull { it.localPath == null && LocalPaths.nameKey(it.fileName.substringBeforeLast('.')) == key }
+                ?.let { return link(entity, it, "folder matched by name") }
+            server.firstOrNull { it.localPath == null && LocalPaths.nameKey(it.title) == key }
+                ?.let { return link(entity, it, "folder matched by title") }
         }
 
         // Before hashing, make sure the file isn't still being copied.

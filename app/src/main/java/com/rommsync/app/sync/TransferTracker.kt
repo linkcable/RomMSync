@@ -58,6 +58,8 @@ class TransferTracker @Inject constructor() {
 
     fun remove(key: String) = _items.update { it - key }
 
+    fun clear() { _items.value = emptyMap() }
+
     /** Speed meter: exponential moving average over progress callbacks. */
     class SpeedMeter {
         private var lastBytes = 0L

@@ -45,6 +45,14 @@ class RomDownloader @Inject constructor(
         if (!dir.isDirectory) throw IOException("Can't create ROM folder ${dir.absolutePath}. Grant All Files Access.")
         val dest = File(dir, safeName(rom.fileName))
 
+        // Never overwrite something already on the device (0.0.1 could re-download over a ROM it
+        // hadn't matched). If it's there, just link it; the reconciler verifies content later.
+        if (dest.exists()) {
+            romDao.unlinkPath(dest.absolutePath)
+            romDao.linkLocal(romId, dest.absolutePath)
+            return dest
+        }
+
         val files = romDao.filesFor(romId)
         val needed = rom.fileSize - partialBytes(dest)
         val free = dir.usableSpace
@@ -63,7 +71,7 @@ class RomDownloader @Inject constructor(
                 part.delete()
                 throw IOException("Download of ${rom.fileName} was truncated (${part.length()} of ${rom.fileSize} bytes)")
             }
-            if (dest.exists()) dest.delete()
+            if (dest.exists()) { part.delete(); throw IOException("${dest.name} appeared locally during download; kept the local copy") }
             if (!part.renameTo(dest)) throw IOException("Could not finalise ${dest.name}")
         }
 
