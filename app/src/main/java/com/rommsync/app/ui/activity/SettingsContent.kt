@@ -131,6 +131,14 @@ fun SettingsContent(vm: ActivityViewModel, padding: PaddingValues) {
                 ToggleRow("Mirror ROMs", "Download missing ROMs from the server", s.mirrorRomsEnabled) { v -> vm.update { it.copy(mirrorRomsEnabled = v) } }
                 ToggleRow("Upload new local ROMs", "Push ROMs the server doesn't have (deduplicated by hash)", s.uploadNewRoms) { v -> vm.update { it.copy(uploadNewRoms = v) } }
                 ToggleRow("Auto-sync saves after ROMs", "Off: saves only sync when you tap Sync Saves", s.autoSyncSaves) { v -> vm.update { it.copy(autoSyncSaves = v) } }
+                Text("Simultaneous transfers", style = MaterialTheme.typography.labelLarge)
+                Text("How many ROMs download or upload at once. The rest wait their turn, so each one gets more bandwidth.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items((1..5).toList()) { n ->
+                        FilterChip(selected = s.maxConcurrentTransfers == n, onClick = { vm.update { it.copy(maxConcurrentTransfers = n) } }, label = { Text("$n") })
+                    }
+                }
                 Text("Background sync interval", style = MaterialTheme.typography.labelLarge)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(INTERVALS) { (h, label) ->

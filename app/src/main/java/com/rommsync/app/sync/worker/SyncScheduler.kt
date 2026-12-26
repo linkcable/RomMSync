@@ -12,7 +12,9 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.rommsync.app.data.local.dao.PendingTransferDao
 import com.rommsync.app.data.local.entity.ConflictResolution
+import com.rommsync.app.data.local.entity.PendingTransferEntity
 import com.rommsync.app.data.local.entity.LocalRomEntity
 import com.rommsync.app.data.local.entity.RomManifestEntity
 import com.rommsync.app.data.prefs.SecurePrefs
@@ -21,7 +23,13 @@ import com.rommsync.app.sync.TransferItem
 import com.rommsync.app.sync.TransferState
 import com.rommsync.app.sync.TransferTracker
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import java.util.concurrent.TimeUnit
@@ -34,8 +42,13 @@ class SyncScheduler @Inject constructor(
     @ApplicationContext private val context: Context,
     private val prefs: SecurePrefs,
     private val tracker: TransferTracker,
+    private val pendingDao: PendingTransferDao,
 ) {
     private val wm get() = WorkManager.getInstance(context)
+
+    /** Background scope for queue bookkeeping (DB + WorkManager queries off the main thread). */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val pumpLock = Mutex()
 
     private fun networkConstraints(requireStorage: Boolean = false) = Constraints.Builder()
         .setRequiredNetworkType(if (prefs.current.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
@@ -87,40 +100,104 @@ class SyncScheduler @Inject constructor(
         wm.enqueueUniqueWork(WORK_SAVES, ExistingWorkPolicy.APPEND_OR_REPLACE, req)
     }
 
-    fun enqueueDownload(rom: RomManifestEntity) = enqueueTransfer(
-        key = "dl-${rom.romId}", title = rom.title, platform = rom.platformSlug,
-        direction = TransferDirection.DOWNLOAD, size = rom.fileSize,
-        data = workDataOf(RomTransferWorker.KEY_ROM_ID to rom.romId),
+    /** Queues a ROM download; it starts when one of the N transfer slots is free. */
+    fun enqueueDownload(rom: RomManifestEntity) = queue(
+        PendingTransferEntity(
+            key = "dl-${rom.romId}", direction = TransferDirection.DOWNLOAD.name, romId = rom.romId, localPath = null,
+            title = rom.title, platformSlug = rom.platformSlug, sizeBytes = rom.fileSize,
+        ),
     )
 
-    fun enqueueUpload(local: LocalRomEntity) = enqueueTransfer(
-        key = "ul-${local.path.hashCode().toUInt()}", title = local.fileName, platform = local.platformSlug,
-        direction = TransferDirection.UPLOAD, size = local.sizeBytes,
-        data = workDataOf(RomTransferWorker.KEY_LOCAL_PATH to local.path),
+    fun enqueueUpload(local: LocalRomEntity) = queue(
+        PendingTransferEntity(
+            key = "ul-${local.path.hashCode().toUInt()}", direction = TransferDirection.UPLOAD.name, romId = null,
+            localPath = local.path, title = local.fileName, platformSlug = local.platformSlug, sizeBytes = local.sizeBytes,
+        ),
     )
 
-    private fun enqueueTransfer(key: String, title: String, platform: String, direction: TransferDirection, size: Long, data: androidx.work.Data) {
-        val input = androidx.work.Data.Builder().putAll(data)
-            .putString(RomTransferWorker.KEY_KEY, key)
-            .putString(RomTransferWorker.KEY_TITLE, title)
-            .putString(RomTransferWorker.KEY_DIRECTION, direction.name)
-            .putLong(RomTransferWorker.KEY_SIZE, size)
+    private fun queue(item: PendingTransferEntity) {
+        tracker.remove(item.key) // un-pause if previously paused
+        scope.launch {
+            pendingDao.insert(item)
+            pump()
+        }
+    }
+
+    /**
+     * Moves queued transfers into WorkManager until [AppSettings.maxConcurrentTransfers] are
+     * active. Called whenever something is queued, a transfer finishes, or the app starts.
+     *
+     * @param finishingId a transfer worker that is about to return; it still shows as RUNNING
+     *   in WorkManager, so it's excluded from the active count to free its slot immediately.
+     */
+    suspend fun pump(finishingId: java.util.UUID? = null) = pumpLock.withLock {
+        val active = activeTransfers().filter { it.id != finishingId }
+        val activeKeys = active.mapNotNull { it.keyTag() }.toSet()
+        var slots = prefs.current.maxConcurrentTransfers - active.size
+        if (slots <= 0) return@withLock
+        for (item in pendingDao.next(slots + 20)) {
+            if (slots <= 0) break
+            pendingDao.delete(item.key)
+            if (item.key in activeKeys) continue // already running (e.g. re-requested by a later scan)
+            startWork(item)
+            slots--
+        }
+    }
+
+    private fun activeTransfers(): List<WorkInfo> =
+        runCatching { wm.getWorkInfosByTag(TAG_TRANSFER).get() }.getOrDefault(emptyList()).filter { !it.state.isFinished }
+
+    private fun WorkInfo.keyTag(): String? = tags.firstOrNull { it.startsWith(TAG_KEY) }?.removePrefix(TAG_KEY)
+
+    private fun startWork(item: PendingTransferEntity) {
+        val direction = TransferDirection.valueOf(item.direction)
+        val input = androidx.work.Data.Builder()
+            .putString(RomTransferWorker.KEY_KEY, item.key)
+            .putString(RomTransferWorker.KEY_TITLE, item.title)
+            .putString(RomTransferWorker.KEY_DIRECTION, item.direction)
+            .putLong(RomTransferWorker.KEY_SIZE, item.sizeBytes)
+            .apply {
+                item.romId?.let { putLong(RomTransferWorker.KEY_ROM_ID, it) }
+                item.localPath?.let { putString(RomTransferWorker.KEY_LOCAL_PATH, it) }
+            }
             .build()
         val req = OneTimeWorkRequestBuilder<RomTransferWorker>()
             .setConstraints(networkConstraints(requireStorage = direction == TransferDirection.DOWNLOAD))
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .setInputData(input)
             .addTag(TAG_TRANSFER)
-            .addTag("$TAG_KEY$key")
-            .addTag("$TAG_TITLE$title")
-            .addTag("$TAG_PLATFORM$platform")
-            .addTag("$TAG_DIRECTION${direction.name}")
-            .addTag("$TAG_SIZE$size")
-            .apply { data.getString(RomTransferWorker.KEY_LOCAL_PATH)?.let { addTag("$TAG_PATH$it") } }
+            .addTag("$TAG_KEY${item.key}")
+            .addTag("$TAG_TITLE${item.title}")
+            .addTag("$TAG_PLATFORM${item.platformSlug}")
+            .addTag("$TAG_DIRECTION${item.direction}")
+            .addTag("$TAG_SIZE${item.sizeBytes}")
+            .apply { item.localPath?.let { addTag("$TAG_PATH$it") } }
             .build()
-        tracker.remove(key) // un-pause if previously paused
         // KEEP: a transfer that's already queued/running is never restarted by a later scan.
-        wm.enqueueUniqueWork(key, ExistingWorkPolicy.KEEP, req)
+        wm.enqueueUniqueWork(item.key, ExistingWorkPolicy.KEEP, req)
+    }
+
+    /**
+     * Upgrade path / safety net: if more than N transfers are active (0.0.2 started everything at
+     * once), move the extra ones back into the queue. Their `.part` files are kept, so they
+     * resume from where they stopped when their turn comes.
+     */
+    fun rebalance() = scope.launch {
+        pumpLock.withLock {
+            val max = prefs.current.maxConcurrentTransfers
+            val active = activeTransfers().sortedBy { if (it.state == WorkInfo.State.RUNNING) 0 else 1 }
+            active.drop(max).forEach { info ->
+                val t = info.toTransferItem() ?: return@forEach
+                pendingDao.insert(
+                    PendingTransferEntity(
+                        key = t.key, direction = t.direction.name, romId = t.romId, localPath = t.localPath,
+                        title = t.title, platformSlug = t.platformSlug, sizeBytes = t.totalBytes,
+                    ),
+                )
+                wm.cancelUniqueWork(t.key)
+            }
+        }
+        pump()
     }
 
     /**
@@ -129,6 +206,7 @@ class SyncScheduler @Inject constructor(
      * Scheduled background syncs stay scheduled (change the interval to Manual to stop those).
      */
     fun stopAll() {
+        scope.launch { pendingDao.clear() }
         wm.cancelUniqueWork(WORK_SYNC_NOW)
         wm.cancelUniqueWork(WORK_LOCAL_SCAN)
         wm.cancelUniqueWork(WORK_SAVES)
@@ -140,7 +218,8 @@ class SyncScheduler @Inject constructor(
     }
 
     /** Cancels queued ROM downloads whose ROM isn't in [keep] (stale plans from earlier runs). */
-    fun cancelDownloadsExcept(keep: Set<Long>) {
+    suspend fun cancelDownloadsExcept(keep: Set<Long>) {
+        pendingDao.downloads().filter { it.romId != null && it.romId !in keep }.forEach { pendingDao.delete(it.key) }
         val infos = runCatching { wm.getWorkInfosByTag(TAG_TRANSFER).get() }.getOrDefault(emptyList())
         infos.filter { !it.state.isFinished }.forEach { info ->
             val key = info.tags.firstOrNull { it.startsWith(TAG_KEY) }?.removePrefix(TAG_KEY) ?: return@forEach
@@ -153,11 +232,13 @@ class SyncScheduler @Inject constructor(
     fun pause(item: TransferItem) {
         wm.cancelUniqueWork(item.key)
         tracker.upsert(item.copy(state = TransferState.PAUSED, bytesPerSecond = 0))
+        scope.launch { pendingDao.delete(item.key); pump() }
     }
 
     fun cancel(item: TransferItem) {
         wm.cancelUniqueWork(item.key)
         tracker.remove(item.key)
+        scope.launch { pendingDao.delete(item.key); pump() }
     }
 
     fun resolveConflict(conflictId: Long, choice: ConflictResolution) {
@@ -172,14 +253,26 @@ class SyncScheduler @Inject constructor(
     fun observeConflictWork(conflictId: Long): Flow<WorkInfo?> =
         wm.getWorkInfosForUniqueWorkFlow("conflict-$conflictId").map { it.lastOrNull() }
 
-    /** Live transfer queue = WorkManager state + per-worker progress + locally paused items. */
+    /**
+     * Live transfer queue: running/retrying transfers (WorkManager + progress), then the waiting
+     * queue in order, then paused and failed items.
+     */
     fun observeTransfers(): Flow<List<TransferItem>> =
-        wm.getWorkInfosByTagFlow(TAG_TRANSFER).combine(tracker.items) { infos, paused ->
+        combine(wm.getWorkInfosByTagFlow(TAG_TRANSFER), pendingDao.observeAll(), tracker.items) { infos, pending, paused ->
             val active = infos.filter { !it.state.isFinished || it.state == WorkInfo.State.FAILED }
                 .mapNotNull { info -> info.toTransferItem() }
                 .filter { it.key !in paused }
                 .distinctBy { it.key }
-            (active + paused.values).sortedWith(compareBy({ it.state != TransferState.RUNNING }, { it.title }))
+            val activeKeys = active.map { it.key }.toSet()
+            val waiting = pending.filter { it.key !in activeKeys && it.key !in paused }.map { p ->
+                TransferItem(
+                    key = p.key, title = p.title, platformSlug = p.platformSlug,
+                    direction = runCatching { TransferDirection.valueOf(p.direction) }.getOrDefault(TransferDirection.DOWNLOAD),
+                    totalBytes = p.sizeBytes, state = TransferState.QUEUED, romId = p.romId, localPath = p.localPath,
+                )
+            }
+            val order = mapOf(TransferState.RUNNING to 0, TransferState.QUEUED to 1, TransferState.PAUSED to 2, TransferState.FAILED to 3)
+            (active.sortedBy { order[it.state] } + waiting + paused.values).sortedBy { order[it.state] }
         }
 
     /** True while any sync pass (not individual transfers) is running, with its current phase. */

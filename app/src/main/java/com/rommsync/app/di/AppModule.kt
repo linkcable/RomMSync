@@ -37,6 +37,7 @@ object DatabaseModule {
     @Provides fun syncStateDao(db: AppDatabase) = db.syncStateDao()
     @Provides fun pendingConflictDao(db: AppDatabase) = db.pendingConflictDao()
     @Provides fun syncLogDao(db: AppDatabase) = db.syncLogDao()
+    @Provides fun pendingTransferDao(db: AppDatabase) = db.pendingTransferDao()
 }
 
 @Module

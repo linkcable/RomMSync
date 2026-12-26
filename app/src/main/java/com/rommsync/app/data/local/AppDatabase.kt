@@ -1,5 +1,6 @@
 package com.rommsync.app.data.local
 
+import androidx.room.AutoMigration
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
@@ -7,6 +8,7 @@ import androidx.room.TypeConverters
 import com.rommsync.app.data.local.dao.EmulatorProfileDao
 import com.rommsync.app.data.local.dao.LocalRomDao
 import com.rommsync.app.data.local.dao.PendingConflictDao
+import com.rommsync.app.data.local.dao.PendingTransferDao
 import com.rommsync.app.data.local.dao.PlatformDao
 import com.rommsync.app.data.local.dao.RomManifestDao
 import com.rommsync.app.data.local.dao.SyncLogDao
@@ -14,6 +16,7 @@ import com.rommsync.app.data.local.dao.SyncStateDao
 import com.rommsync.app.data.local.entity.EmulatorProfileEntity
 import com.rommsync.app.data.local.entity.LocalRomEntity
 import com.rommsync.app.data.local.entity.PendingConflictEntity
+import com.rommsync.app.data.local.entity.PendingTransferEntity
 import com.rommsync.app.data.local.entity.PlatformEntity
 import com.rommsync.app.data.local.entity.RomFileEntity
 import com.rommsync.app.data.local.entity.RomManifestEntity
@@ -33,9 +36,12 @@ import kotlinx.serialization.json.Json
         SyncStateEntity::class,
         PendingConflictEntity::class,
         SyncLogEntity::class,
+        PendingTransferEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
+    // v2 (0.0.3): adds pending_transfers. Auto-migration keeps existing users' data.
+    autoMigrations = [AutoMigration(from = 1, to = 2)],
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
@@ -46,6 +52,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun syncStateDao(): SyncStateDao
     abstract fun pendingConflictDao(): PendingConflictDao
     abstract fun syncLogDao(): SyncLogDao
+    abstract fun pendingTransferDao(): PendingTransferDao
 
     companion object {
         const val NAME = "rommsync.db"

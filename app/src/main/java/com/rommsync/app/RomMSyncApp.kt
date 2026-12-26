@@ -50,6 +50,19 @@ class RomMSyncApp : Application(), Configuration.Provider, ImageLoaderFactory {
             runCatching { seeder.seedIfNeeded() }
             scheduler.schedulePeriodic()
         }
+        // Enforce the simultaneous-transfer limit (moves 0.0.2's all-at-once downloads into the
+        // queue) and keep the queue flowing while the process is alive.
+        if (prefs.current.romRootConfirmed) scheduler.rebalance()
+        appScope.launch {
+            androidx.work.WorkManager.getInstance(this@RomMSyncApp).getWorkInfosByTagFlow(SyncScheduler.TAG_TRANSFER)
+                .map { infos -> infos.count { !it.state.isFinished } }
+                .distinctUntilChanged()
+                .collect { scheduler.pump() }
+        }
+        appScope.launch {
+            prefs.settings.map { it.maxConcurrentTransfers }.distinctUntilChanged().collect { scheduler.rebalance() }
+        }
+
         // Restart folder watchers whenever the server/mirror settings change.
         appScope.launch {
             prefs.settings.map { Triple(it.isConfigured, it.mirrorRomsEnabled, it.romRoot) }
