@@ -1,0 +1,170 @@
+package com.rommsync.app.sync
+
+import com.rommsync.app.data.local.dao.LocalRomDao
+import com.rommsync.app.data.local.dao.PlatformDao
+import com.rommsync.app.data.local.dao.RomManifestDao
+import com.rommsync.app.data.local.entity.LocalRomEntity
+import com.rommsync.app.data.local.entity.LocalRomStatus
+import com.rommsync.app.data.local.entity.RomManifestEntity
+import com.rommsync.app.data.remote.ApiException
+import com.rommsync.app.data.remote.RommApi
+import kotlinx.coroutines.ensureActive
+import okhttp3.ResponseBody
+import retrofit2.Response
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.coroutines.coroutineContext
+
+class InsufficientStorageException(needed: Long, free: Long) :
+    IOException("Not enough free space: need ${needed.formatBytes()}, only ${free.formatBytes()} free")
+
+/**
+ * Streams ROMs from RomM to disk.
+ *
+ *  - Data is written to `<name>.part` and renamed only after the size is verified, so emulators
+ *    and the scanner never see half-written ROMs.
+ *  - Interrupted downloads resume with an HTTP `Range` request.
+ *  - Multi-file ROMs are assembled in a hidden temp folder, then renamed into place.
+ */
+@Singleton
+class RomDownloader @Inject constructor(
+    private val api: RommApi,
+    private val romDao: RomManifestDao,
+    private val localDao: LocalRomDao,
+    private val platformDao: PlatformDao,
+    private val paths: LocalPaths,
+) {
+    /** @param onProgress (bytesDone, totalBytes) */
+    suspend fun download(romId: Long, onProgress: (Long, Long) -> Unit): File {
+        val rom = romDao.byId(romId) ?: throw IOException("ROM $romId is no longer on the server")
+        val platform = platformDao.byId(rom.platformId) ?: throw IOException("Unknown platform for ${rom.title}")
+        val dir = paths.romDir(platform).apply { mkdirs() }
+        if (!dir.isDirectory) throw IOException("Can't create ROM folder ${dir.absolutePath}. Grant All Files Access.")
+        val dest = File(dir, safeName(rom.fileName))
+
+        val files = romDao.filesFor(romId)
+        val needed = rom.fileSize - partialBytes(dest)
+        val free = dir.usableSpace
+        if (needed + SAFETY_MARGIN > free) throw InsufficientStorageException(needed, free)
+
+        if (rom.hasMultipleFiles && files.isNotEmpty()) {
+            downloadMulti(rom, files, dest, onProgress)
+        } else {
+            val single = files.singleOrNull()
+            val part = File(dir, "${dest.name}.part")
+            streamToPart(part, rom.fileSize, onProgress) { range ->
+                if (single != null) api.downloadRomFile(single.fileId, single.fileName, range)
+                else api.downloadRom(rom.romId, rom.fileName, range)
+            }
+            if (rom.fileSize > 0 && part.length() != rom.fileSize) {
+                part.delete()
+                throw IOException("Download of ${rom.fileName} was truncated (${part.length()} of ${rom.fileSize} bytes)")
+            }
+            if (dest.exists()) dest.delete()
+            if (!part.renameTo(dest)) throw IOException("Could not finalise ${dest.name}")
+        }
+
+        romDao.linkLocal(romId, dest.absolutePath)
+        localDao.upsert(
+            LocalRomEntity(
+                path = dest.absolutePath, platformSlug = rom.platformSlug, platformId = rom.platformId,
+                fileName = dest.name, isDirectory = dest.isDirectory,
+                sizeBytes = if (dest.isDirectory) HashAndTitleIdUtil.dirSize(dest) else dest.length(),
+                lastModified = dest.lastModified(), md5Hash = rom.md5Hash, sha1Hash = rom.sha1Hash,
+                titleId = rom.titleId, romId = romId, status = LocalRomStatus.LINKED,
+            ),
+        )
+        return dest
+    }
+
+    private suspend fun downloadMulti(
+        rom: RomManifestEntity,
+        files: List<com.rommsync.app.data.local.entity.RomFileEntity>,
+        dest: File,
+        onProgress: (Long, Long) -> Unit,
+    ) {
+        val temp = File(dest.parentFile, ".${dest.name}.rommsync-part").apply { mkdirs() }
+        val total = files.sumOf { it.sizeBytes }
+        var completedBytes = 0L
+        for (f in files) {
+            coroutineContext.ensureActive()
+            val out = File(temp, f.relativePath)
+            if (!out.canonicalPath.startsWith(temp.canonicalPath)) throw IOException("Unsafe path ${f.relativePath}")
+            out.parentFile?.mkdirs()
+            if (out.exists() && out.length() == f.sizeBytes) { completedBytes += f.sizeBytes; continue }
+            val part = File(out.parentFile, "${out.name}.part")
+            val base = completedBytes
+            streamToPart(part, f.sizeBytes, { done, _ -> onProgress(base + done, total) }) { range ->
+                api.downloadRomFile(f.fileId, f.fileName, range)
+            }
+            if (f.sizeBytes > 0 && part.length() != f.sizeBytes) throw IOException("${f.fileName} was truncated")
+            if (!part.renameTo(out)) throw IOException("Could not finalise ${f.fileName}")
+            completedBytes += f.sizeBytes
+        }
+        if (dest.exists()) throw IOException("${dest.name} already exists locally; refusing to overwrite")
+        if (!temp.renameTo(dest)) throw IOException("Could not finalise folder ${dest.name}")
+    }
+
+    /**
+     * Appends to [part] using `Range: bytes=<existing>-`. If the server ignores the range (200
+     * instead of 206), the partial file is discarded and the download restarts cleanly.
+     */
+    private suspend fun streamToPart(
+        part: File,
+        expected: Long,
+        onProgress: (Long, Long) -> Unit,
+        call: suspend (range: String?) -> Response<ResponseBody>,
+    ) {
+        var existing = if (part.exists()) part.length() else 0L
+        if (expected in 1..existing) { onProgress(existing, expected); return }
+        val response = call(if (existing > 0) "bytes=$existing-" else null)
+        if (response.code() == 416) { part.delete(); existing = 0 } // stale partial
+        val resp = if (response.code() == 416) call(null) else response
+        if (!resp.isSuccessful) {
+            resp.errorBody()?.close()
+            throw ApiException(resp.code(), "Download failed (HTTP ${resp.code()})")
+        }
+        val append = resp.code() == 206 && existing > 0
+        if (!append) existing = 0
+        val body = resp.body() ?: throw IOException("Empty download body")
+        val total = if (expected > 0) expected else existing + body.contentLength()
+        body.byteStream().use { input ->
+            FileOutputStream(part, append).use { output ->
+                val buffer = ByteArray(BUFFER)
+                var done = existing
+                var lastReport = 0L
+                while (true) {
+                    coroutineContext.ensureActive()
+                    val read = input.read(buffer)
+                    if (read == -1) break
+                    output.write(buffer, 0, read)
+                    done += read
+                    if (done - lastReport >= REPORT_EVERY) { onProgress(done, total); lastReport = done }
+                }
+                output.fd.sync() // make sure bytes hit storage before the rename
+                onProgress(done, total)
+            }
+        }
+    }
+
+    private fun partialBytes(dest: File): Long = File(dest.parentFile, "${dest.name}.part").takeIf { it.exists() }?.length() ?: 0L
+
+    private companion object {
+        const val BUFFER = 256 * 1024
+        const val REPORT_EVERY = 512 * 1024L
+        const val SAFETY_MARGIN = 256L * 1024 * 1024
+        fun safeName(n: String) = n.replace('/', '_').replace('\\', '_')
+    }
+}
+
+fun Long.formatBytes(): String {
+    if (this < 1024) return "$this B"
+    val units = listOf("KB", "MB", "GB", "TB")
+    var v = this / 1024.0
+    var i = 0
+    while (v >= 1024 && i < units.lastIndex) { v /= 1024; i++ }
+    return if (v >= 100) "%.0f %s".format(v, units[i]) else "%.1f %s".format(v, units[i])
+}

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Two opposing arrows forming a sync loop around a cartridge slot. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#7C9CFF"
+        android:pathData="M54,30a24,24 0,0 1,22.6 16h-6.6l9,11 9,-11h-5.2A30,30 0,0 0,54 24z" />
+    <path
+        android:fillColor="#5EEAD4"
+        android:pathData="M54,78a24,24 0,0 1,-22.6 -16h6.6l-9,-11 -9,11h5.2A30,30 0,0 0,54 84z" />
+    <path
+        android:fillColor="#E6EAF2"
+        android:pathData="M44,42h20a2,2 0,0 1,2 2v20a2,2 0,0 1,-2 2h-20a2,2 0,0 1,-2 -2v-20a2,2 0,0 1,2 -2zM47,46v6h14v-6z" />
+</vector>

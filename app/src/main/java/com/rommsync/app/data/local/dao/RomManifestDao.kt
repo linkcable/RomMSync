@@ -1,0 +1,130 @@
+package com.rommsync.app.data.local.dao
+
+import androidx.room.Dao
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Upsert
+import com.rommsync.app.data.local.entity.RomFileEntity
+import com.rommsync.app.data.local.entity.RomManifestEntity
+import kotlinx.coroutines.flow.Flow
+
+/** Unified row for the Library screen: server ROMs plus local-only files. */
+data class LibraryRow(
+    val romId: Long?,
+    val title: String,
+    val platformSlug: String,
+    val fileName: String,
+    val fileSize: Long,
+    val coverUrl: String?,
+    val localPath: String?,
+    val md5Hash: String?,
+    /** One of SYNCED, MISSING_LOCALLY, UPLOADING, UNMATCHED. */
+    val status: String,
+    val lastError: String?,
+)
+
+data class ManifestStats(val total: Int, val mirrored: Int, val mirroredBytes: Long)
+
+@Dao
+interface RomManifestDao {
+    @Query("SELECT * FROM rom_manifest WHERE romId = :romId")
+    suspend fun byId(romId: Long): RomManifestEntity?
+
+    @Query("SELECT * FROM rom_manifest WHERE romId = :romId")
+    fun observeById(romId: Long): Flow<RomManifestEntity?>
+
+    @Query("SELECT * FROM rom_manifest WHERE platformId = :platformId")
+    suspend fun byPlatform(platformId: Long): List<RomManifestEntity>
+
+    @Query("SELECT * FROM rom_manifest WHERE platformSlug = :slug OR platformFsSlug = :slug")
+    suspend fun byPlatformSlug(slug: String): List<RomManifestEntity>
+
+    @Query("SELECT * FROM rom_manifest WHERE md5Hash = :md5 COLLATE NOCASE")
+    suspend fun byMd5(md5: String): List<RomManifestEntity>
+
+    @Query("SELECT * FROM rom_manifest WHERE sha1Hash = :sha1 COLLATE NOCASE")
+    suspend fun bySha1(sha1: String): List<RomManifestEntity>
+
+    @Query("SELECT * FROM rom_manifest WHERE titleId = :titleId COLLATE NOCASE")
+    suspend fun byTitleId(titleId: String): List<RomManifestEntity>
+
+    @Query("SELECT * FROM rom_manifest WHERE localPath = :path LIMIT 1")
+    suspend fun byLocalPath(path: String): RomManifestEntity?
+
+    @Query("SELECT romId FROM rom_manifest")
+    suspend fun allIds(): List<Long>
+
+    @Upsert
+    suspend fun upsertRoms(items: List<RomManifestEntity>)
+
+    @Upsert
+    suspend fun upsertFiles(items: List<RomFileEntity>)
+
+    @Query("DELETE FROM rom_files WHERE romId IN (:romIds)")
+    suspend fun deleteFilesFor(romIds: List<Long>)
+
+    @Query("SELECT * FROM rom_files WHERE romId = :romId ORDER BY relativePath")
+    suspend fun filesFor(romId: Long): List<RomFileEntity>
+
+    @Query("DELETE FROM rom_manifest WHERE romId IN (:romIds)")
+    suspend fun deleteByIds(romIds: List<Long>)
+
+    @Query("UPDATE rom_manifest SET localPath = :path, linkedAt = :at WHERE romId = :romId")
+    suspend fun linkLocal(romId: Long, path: String?, at: Long? = System.currentTimeMillis())
+
+    /** Clears a stale link (e.g. the user deleted the file) so the ROM is re-pulled. */
+    @Query("UPDATE rom_manifest SET localPath = NULL, linkedAt = NULL WHERE localPath = :path")
+    suspend fun unlinkPath(path: String)
+
+    /**
+     * Upserts one page of the server index while preserving the local link columns, which the
+     * server knows nothing about.
+     */
+    @Transaction
+    suspend fun mergePage(roms: List<RomManifestEntity>, files: List<RomFileEntity>) {
+        if (roms.isEmpty()) return
+        val ids = roms.map { it.romId }
+        val links = ids.chunked(500).flatMap { linksFor(it) }.associateBy { it.romId }
+        upsertRoms(roms.map { r ->
+            links[r.romId]?.let { r.copy(localPath = it.localPath, linkedAt = it.linkedAt) } ?: r
+        })
+        ids.chunked(500).forEach { deleteFilesFor(it) }
+        if (files.isNotEmpty()) upsertFiles(files)
+    }
+
+    @Query("SELECT romId, localPath, linkedAt FROM rom_manifest WHERE romId IN (:ids)")
+    suspend fun linksFor(ids: List<Long>): List<LinkProjection>
+
+    data class LinkProjection(val romId: Long, val localPath: String?, val linkedAt: Long?)
+
+    @Query(
+        """
+        SELECT COUNT(*) AS total,
+               SUM(CASE WHEN localPath IS NOT NULL THEN 1 ELSE 0 END) AS mirrored,
+               COALESCE(SUM(CASE WHEN localPath IS NOT NULL THEN fileSize ELSE 0 END), 0) AS mirroredBytes
+        FROM rom_manifest
+        """,
+    )
+    fun observeStats(): Flow<ManifestStats>
+
+    @Query(
+        """
+        SELECT m.romId AS romId, m.title AS title, m.platformSlug AS platformSlug,
+               m.fileName AS fileName, m.fileSize AS fileSize, m.coverUrl AS coverUrl,
+               m.localPath AS localPath, m.md5Hash AS md5Hash,
+               CASE WHEN m.localPath IS NULL THEN 'MISSING_LOCALLY' ELSE 'SYNCED' END AS status,
+               NULL AS lastError
+        FROM rom_manifest m
+        UNION ALL
+        SELECT NULL AS romId, l.fileName AS title, l.platformSlug AS platformSlug,
+               l.fileName AS fileName, l.sizeBytes AS fileSize, NULL AS coverUrl,
+               l.path AS localPath, l.md5Hash AS md5Hash,
+               CASE WHEN l.status IN ('UPLOADING', 'UPLOAD_QUEUED', 'AWAITING_INDEX') THEN 'UPLOADING' ELSE 'UNMATCHED' END AS status,
+               l.lastError AS lastError
+        FROM local_roms l
+        WHERE l.romId IS NULL AND l.status != 'LINKED'
+        ORDER BY title COLLATE NOCASE
+        """,
+    )
+    fun observeLibrary(): Flow<List<LibraryRow>>
+}

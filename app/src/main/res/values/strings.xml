@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">RomMSync</string>
+    <string name="channel_transfers">ROM transfers</string>
+    <string name="channel_transfers_desc">Progress of ROM uploads and downloads</string>
+    <string name="channel_conflicts">Save conflicts</string>
+    <string name="channel_conflicts_desc">Saves that changed on both this device and the server and need your decision</string>
+    <string name="channel_sync">Sync status</string>
+    <string name="channel_sync_desc">Background sync progress and errors</string>
+</resources>

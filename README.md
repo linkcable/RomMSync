@@ -1,0 +1,80 @@
+# RomMSync
+
+Two-way ROM mirroring and safe save syncing between an Android handheld and a self-hosted
+[RomM](https://github.com/rommapp/romm) server. It's built for the **AYN Thor**, with a dual-screen
+companion and controller-friendly UI, and works on any Android 10+ device.
+
+## What it does
+
+| Area | Behaviour |
+|---|---|
+| **ROM pull** | Pages through `GET /api/roms?limit=1000` into Room, then queues a WorkManager download for every ROM missing locally. Downloads stream to `<name>.part`, resume with HTTP `Range`, check the size, then rename atomically. |
+| **ROM push** | A FileObserver on every platform folder (4 s debounce plus a file-stability check) and a periodic scan. A new file is matched by name+size, then MD5/SHA-1, then Title ID, then `/api/roms/by-hash`. It's uploaded only when nothing matches, using RomM's chunked upload (`/api/roms/upload/start` → `PUT` chunks → `/complete`). |
+| **Saves** | Per-emulator profiles (path or SAF tree, File vs Folder, Filename / Title ID / Manual match). Folder saves are zipped deterministically (STORED, fixed timestamps, sorted entries), so the same content gives the same MD5 on every device. |
+| **Conflicts** | Uses `POST /api/sync/negotiate` and checks the result against a local baseline hash. A save is only ever overwritten on a clean fast-forward. In every other case the server copy is staged, a `pending_conflicts` row is written, and a high-priority notification deep-links to the side-by-side review screen: **Keep Local**, **Keep Server** or **Keep Both**. |
+| **Older RomM** | If `/api/sync` isn't there (RomM < 4.9), a baseline-based planner uses `/api/saves`. The safety rules are the same. |
+
+## Project layout
+
+```
+app/src/main/java/com/rommsync/app/
+├── data/
+│   ├── local/        Room: entities, DAOs, AppDatabase
+│   ├── remote/       Retrofit RommApi, tolerant JSON parsers, interceptors, streaming bodies
+│   ├── prefs/        EncryptedSharedPreferences (URL + token in Android Keystore)
+│   └── repository/   SyncRepository, ServerSetupRepository
+├── sync/
+│   ├── HashAndTitleIdUtil, DeterministicZipUtil
+│   ├── ManifestSync, RomReconciler, RomDownloader, RomUploader, RomDirectoryWatcher
+│   ├── SaveDiscovery, SaveTransfer, SaveSyncEngine, ConflictResolver
+│   ├── storage/      StorageNode: File + SAF behind one interface
+│   └── worker/       RomMirrorWorker, RomTransferWorker, SaveSyncWorker, ConflictResolutionWorker, SyncScheduler
+└── ui/               theme, components (D-pad focus ring), onboarding, dashboard, library,
+                      emulators, activity/settings, conflict, dualscreen, navigation
+app/src/main/assets/emulator_profiles_seed.json   Seed profiles (Peanuts Native, Eden, Azahar, Cemu, ARMSX2, WatermelonDS, RetroArch)
+```
+
+## AYN Thor dual screen
+
+* **Dual** (the default, in Settings → Display): Sync Now, live transfers and conflict alerts sit on the bottom
+  touchscreen through an Android `Presentation`. The top screen keeps full navigation with a side rail in landscape.
+* **Single**: everything stays on the main screen.
+* Controller: the D-pad moves a visible focus ring, and **L1/R1** switch tabs.
+
+## Building
+
+Requires JDK 17 and the Android SDK (compileSdk 35). Open the folder in Android Studio, or:
+
+```bash
+gradle wrapper --gradle-version 8.11.1   # once, if you don't use Android Studio
+./gradlew assembleDebug
+./gradlew testDebugUnitTest
+```
+
+## First run
+
+1. Enter your RomM URL (LAN, reverse proxy or Tailscale) and a **Client API Token** (`rmm_…`), then tap **Test Connection**.
+2. Grant **All Files Access**.
+3. Choose the ROM root folder. Each platform goes into `<root>/<fs_slug>` to match RomM, and you can override this per platform in Settings.
+4. In **Emulators**, confirm each profile's folder. Use the folder picker for anything under `Android/data/`. Then switch it on.
+   All seed profiles start **off**. The Peanuts Native path is a placeholder.
+
+## RomM compatibility notes
+
+* Endpoints were checked against RomM 4.9.x backend source. The negotiate schema differs between the
+  RomM docs (`type`, `noop`) and client libraries (`action`, `no_op`), so both are accepted.
+* Uploaded ROMs show as *Uploading / waiting for index* until RomM's scan picks them up. They are never uploaded twice.
+* A reverse proxy must allow 32 MiB request bodies (`client_max_body_size 64m;` in nginx).
+
+## Running the demo (no real RomM needed)
+
+`docs/mock_romm.py` is a small stand-in for the RomM API with 12 invented games and generated covers. It also has a
+server-side save that conflicts on purpose:
+
+```bash
+python3 docs/mock_romm.py 8787            # then use http://10.0.2.2:8787 and token rmm_demo_token in the emulator
+```
+
+To mimic the AYN Thor, give the AVD a 1920×1080 main display at 400 dpi plus a second display
+(`hw.display1.width=1080`, `hw.display1.height=1240`, `hw.display1.density=320`). The companion panel then
+appears on the second display. Screenshots from the emulator run are in `docs/screenshots/`.

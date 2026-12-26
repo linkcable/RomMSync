@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Self-hosted RomM servers are often reached over plain HTTP on a LAN or inside a Tailscale
+     tailnet (which is already WireGuard-encrypted). Cleartext is therefore permitted; the UI
+     warns when a non-HTTPS, non-Tailscale URL is used. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <!-- Allows user-installed CAs for self-signed reverse proxies. -->
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

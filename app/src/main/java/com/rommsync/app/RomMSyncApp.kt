@@ -1,0 +1,62 @@
+package com.rommsync.app
+
+import android.app.Application
+import androidx.hilt.work.HiltWorkerFactory
+import androidx.work.Configuration
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.disk.DiskCache
+import com.rommsync.app.data.prefs.SecurePrefs
+import com.rommsync.app.sync.Notifications
+import com.rommsync.app.sync.ProfileSeeder
+import com.rommsync.app.sync.RomDirectoryWatcher
+import com.rommsync.app.sync.worker.SyncScheduler
+import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import javax.inject.Inject
+
+@HiltAndroidApp
+class RomMSyncApp : Application(), Configuration.Provider, ImageLoaderFactory {
+
+    @Inject lateinit var workerFactory: HiltWorkerFactory
+    @Inject lateinit var notifications: Notifications
+    @Inject lateinit var seeder: ProfileSeeder
+    @Inject lateinit var watcher: RomDirectoryWatcher
+    @Inject lateinit var scheduler: SyncScheduler
+    @Inject lateinit var prefs: SecurePrefs
+    @Inject lateinit var okHttp: OkHttpClient
+
+    /** Process-wide scope for watchers and one-off startup work. */
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder().setWorkerFactory(workerFactory).build()
+
+    override fun onCreate() {
+        super.onCreate()
+        notifications.createChannels()
+        appScope.launch {
+            runCatching { seeder.seedIfNeeded() }
+            scheduler.schedulePeriodic()
+        }
+        // Restart folder watchers whenever the server/mirror settings change.
+        appScope.launch {
+            prefs.settings.map { Triple(it.isConfigured, it.mirrorRomsEnabled, it.romRoot) }
+                .distinctUntilChanged()
+                .collect { watcher.start(appScope) }
+        }
+    }
+
+    /** Cover art goes through the authenticated client so server-hosted covers load over Tailscale. */
+    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
+        .okHttpClient(okHttp)
+        .diskCache { DiskCache.Builder().directory(cacheDir.resolve("covers")).maxSizeBytes(256L * 1024 * 1024).build() }
+        .crossfade(true)
+        .build()
+}

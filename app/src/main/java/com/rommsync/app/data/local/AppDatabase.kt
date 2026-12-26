@@ -1,0 +1,65 @@
+package com.rommsync.app.data.local
+
+import androidx.room.Database
+import androidx.room.RoomDatabase
+import androidx.room.TypeConverter
+import androidx.room.TypeConverters
+import com.rommsync.app.data.local.dao.EmulatorProfileDao
+import com.rommsync.app.data.local.dao.LocalRomDao
+import com.rommsync.app.data.local.dao.PendingConflictDao
+import com.rommsync.app.data.local.dao.PlatformDao
+import com.rommsync.app.data.local.dao.RomManifestDao
+import com.rommsync.app.data.local.dao.SyncLogDao
+import com.rommsync.app.data.local.dao.SyncStateDao
+import com.rommsync.app.data.local.entity.EmulatorProfileEntity
+import com.rommsync.app.data.local.entity.LocalRomEntity
+import com.rommsync.app.data.local.entity.PendingConflictEntity
+import com.rommsync.app.data.local.entity.PlatformEntity
+import com.rommsync.app.data.local.entity.RomFileEntity
+import com.rommsync.app.data.local.entity.RomManifestEntity
+import com.rommsync.app.data.local.entity.SyncLogEntity
+import com.rommsync.app.data.local.entity.SyncStateEntity
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
+
+@Database(
+    entities = [
+        PlatformEntity::class,
+        RomManifestEntity::class,
+        RomFileEntity::class,
+        LocalRomEntity::class,
+        EmulatorProfileEntity::class,
+        SyncStateEntity::class,
+        PendingConflictEntity::class,
+        SyncLogEntity::class,
+    ],
+    version = 1,
+    exportSchema = true,
+)
+@TypeConverters(Converters::class)
+abstract class AppDatabase : RoomDatabase() {
+    abstract fun platformDao(): PlatformDao
+    abstract fun romManifestDao(): RomManifestDao
+    abstract fun localRomDao(): LocalRomDao
+    abstract fun emulatorProfileDao(): EmulatorProfileDao
+    abstract fun syncStateDao(): SyncStateDao
+    abstract fun pendingConflictDao(): PendingConflictDao
+    abstract fun syncLogDao(): SyncLogDao
+
+    companion object {
+        const val NAME = "rommsync.db"
+    }
+}
+
+/** Enums are stored by name natively by Room; only list columns need a converter. */
+class Converters {
+    private val listSerializer = ListSerializer(String.serializer())
+
+    @TypeConverter
+    fun fromList(value: List<String>): String = Json.encodeToString(listSerializer, value)
+
+    @TypeConverter
+    fun toList(value: String): List<String> =
+        runCatching { Json.decodeFromString(listSerializer, value) }.getOrDefault(emptyList())
+}
