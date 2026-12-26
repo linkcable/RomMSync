@@ -29,9 +29,9 @@ interface LocalRomDao {
     @Query("DELETE FROM local_roms WHERE path = :path")
     suspend fun delete(path: String)
 
-    @Query("DELETE FROM local_roms WHERE platformId = :platformId AND path NOT IN (:keep)")
+    @Query("DELETE FROM local_roms WHERE platformId = :platformId AND contentKind IS NULL AND path NOT IN (:keep)")
     suspend fun pruneMissing(platformId: Long, keep: List<String>)
 
-    @Query("DELETE FROM local_roms WHERE platformId = :platformId")
+    @Query("DELETE FROM local_roms WHERE platformId = :platformId AND contentKind IS NULL")
     suspend fun clearPlatform(platformId: Long)
 }

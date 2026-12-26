@@ -44,6 +44,14 @@ class RomMatchingTest {
         assertEquals(setOf(1L, 3L, 5L), RomMatching.replacedIds(roms))
     }
 
+    @Test fun platformsSharingAFolderAreHandledAsOne() {
+        val folders = mapOf(22L to "/ROMs/xbox360", 20L to "/ROMs/xbox360", 15L to "/ROMs/switch", 7L to "/ROMs/nes", 3L to "/ROMs/nes")
+        assertEquals(
+            mapOf(20L to listOf(20L, 22L), 15L to listOf(15L), 3L to listOf(3L, 7L)),
+            RomMatching.platformGroups(folders, mapOf(20L to 4, 15L to 56)),
+        )
+    }
+
     @Test fun keepsGenuinelyMissingEntriesVisible() {
         val roms = listOf(
             rom(1, "Grand Theft Auto V (World) (Disc 1).7z", title = "Grand Theft Auto V", missing = true),

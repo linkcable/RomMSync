@@ -9,6 +9,7 @@ import com.rommsync.app.data.local.dao.RomManifestDao
 import com.rommsync.app.data.local.dao.SyncStateDao
 import com.rommsync.app.data.local.entity.EmulatorProfileEntity
 import com.rommsync.app.data.local.entity.MatchStrategy
+import com.rommsync.app.data.local.entity.RomFileEntity
 import com.rommsync.app.data.local.entity.SaveType
 import com.rommsync.app.data.local.entity.SyncStateEntity
 import com.rommsync.app.data.prefs.SecurePrefs
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -62,7 +64,12 @@ data class DetailState(
     val item: LibraryItem,
     val saveLinks: List<SyncStateEntity> = emptyList(),
     val profiles: List<EmulatorProfileEntity> = emptyList(),
-)
+    /** Switch updates and DLC this game has on the server. */
+    val addOns: List<RomFileEntity> = emptyList(),
+    val addOnsDownloading: Boolean = false,
+) {
+    val missingAddOns: List<RomFileEntity> get() = addOns.filter { it.localPath == null && !it.superseded }
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
@@ -114,8 +121,12 @@ class LibraryViewModel @Inject constructor(
         if (item == null) return@flatMapLatest flowOf(null)
         val romId = item.row.romId
         val links = if (romId != null) stateDao.observeForRom(romId) else flowOf(emptyList())
-        combine(links, profileDao.observeAll()) { l, p ->
-            DetailState(item, l, p.filter { it.platformSlug == item.row.platformSlug })
+        val addOns = if (romId != null) romDao.observeAddOns(romId) else flowOf(emptyList())
+        val downloading = scheduler.observeTransfers().map { all ->
+            all.any { romId != null && it.key == scheduler.keyForAddOns(romId) && (it.state == TransferState.RUNNING || it.state == TransferState.QUEUED) }
+        }.distinctUntilChanged()
+        combine(links, profileDao.observeAll(), addOns, downloading) { l, p, a, busy ->
+            DetailState(item, l, p.filter { it.platformSlug == item.row.platformSlug }, a, busy)
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -163,6 +174,10 @@ class LibraryViewModel @Inject constructor(
                 scheduler.scheduleLocalScan()
             }
         }
+    }
+
+    fun downloadAddOns(d: DetailState) = viewModelScope.launch {
+        d.item.row.romId?.let { romDao.byId(it) }?.let { scheduler.enqueueAddOns(it, d.missingAddOns.sumOf { f -> f.sizeBytes }) }
     }
 
     /** Lists files/folders in the profile's save root that could belong to this game. */

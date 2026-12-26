@@ -72,4 +72,10 @@ data class RomFileEntity(
     val relativePath: String,
     val sizeBytes: Long,
     val md5Hash: String?,
+    /** `UPDATE` or `DLC` for Switch add-ons ([com.rommsync.app.sync.SwitchContent]), else null. */
+    val contentKind: String? = null,
+    /** Where an add-on is on this device; null when it isn't, or for other files. */
+    val localPath: String? = null,
+    /** An update that a newer one, here or on the server, makes unnecessary. */
+    @ColumnInfo(defaultValue = "0") val superseded: Boolean = false,
 )

@@ -7,4 +7,6 @@
     <string name="channel_conflicts_desc">Saves that changed on both this device and the server and need your decision</string>
     <string name="channel_sync">Sync status</string>
     <string name="channel_sync_desc">Background sync progress and errors</string>
+    <string name="channel_updates">App updates</string>
+    <string name="channel_updates_desc">New versions of RomMSync</string>
 </resources>

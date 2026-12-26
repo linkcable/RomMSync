@@ -185,6 +185,10 @@ private fun GameCard(item: LibraryItem, checked: Boolean?, onClick: () -> Unit) 
                 Spacer(Modifier.width(6.dp))
                 Text(item.row.fileSize.formatBytes(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            if (item.row.missingAddOns > 0) {
+                Spacer(Modifier.height(4.dp))
+                Text("+${item.row.missingAddOns} update/DLC", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+            }
         }
     }
 }

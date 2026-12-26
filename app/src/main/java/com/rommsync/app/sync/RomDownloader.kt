@@ -100,6 +100,7 @@ class RomDownloader @Inject constructor(
         }
 
         romDao.linkLocal(romId, dest.absolutePath)
+        if (multi) files.filter { it.contentKind != null }.forEach { romDao.setAddOnState(it.fileId, File(dest, it.relativePath).path, it.superseded) }
         localDao.upsert(
             LocalRomEntity(
                 path = dest.absolutePath, platformSlug = rom.platformSlug, platformId = rom.platformId,
@@ -110,6 +111,49 @@ class RomDownloader @Inject constructor(
             ),
         )
         return dest
+    }
+
+    /**
+     * Adds missing Switch updates and DLC to a game on this device: into its folder if it is one,
+     * otherwise to `updates/<game>/` beside it, so the game file itself never moves.
+     */
+    suspend fun downloadAddOns(romId: Long, onProgress: (Long, Long) -> Unit): List<File> {
+        val rom = romDao.byId(romId) ?: throw ApiException(404, "This game is no longer on the server")
+        val game = rom.localPath?.let(::File)?.takeIf { it.exists() } ?: throw ApiException(400, "${rom.title} is no longer on this device")
+        val root = if (game.isDirectory) game else File(game.parentFile, "${SwitchContent.ADD_ON_DIR}/${safeName(RomMatching.stem(rom.fileName))}")
+        val wanted = romDao.filesFor(romId).filter { it.contentKind != null && it.localPath == null && !it.superseded }.map { f ->
+            val out = File(root, if (game.isDirectory) f.relativePath else "${f.contentKind!!.lowercase()}/${safeName(f.fileName)}")
+            if (!out.canonicalPath.startsWith(root.canonicalPath + File.separator)) throw IOException("Unsafe path ${f.relativePath}")
+            f to out
+        }
+        val total = wanted.sumOf { it.first.sizeBytes }
+        val needed = total - wanted.sumOf { partialBytes(it.second) }
+        val free = game.parentFile!!.usableSpace
+        if (needed + SAFETY_MARGIN > free) throw InsufficientStorageException(needed, free)
+
+        var completed = 0L
+        for ((f, out) in wanted) {
+            coroutineContext.ensureActive()
+            if (out.exists() && out.length() != f.sizeBytes) throw ApiException(400, "A different ${out.name} is already on this device; kept it")
+            if (!out.exists()) {
+                out.parentFile!!.mkdirs()
+                val part = File(out.parentFile, "${out.name}.part")
+                val base = completed
+                streamToPart(part, f.sizeBytes, { done, _ -> onProgress(base + done, total) }) { range -> api.downloadRomFile(f.fileId, f.fileName, range) }
+                if (part.length() != f.sizeBytes) { part.delete(); throw IOException("${f.fileName} was truncated") }
+                if (!part.renameTo(out)) throw IOException("Could not finalise ${f.fileName}")
+            }
+            completed += f.sizeBytes
+            localDao.upsert(
+                LocalRomEntity(
+                    path = out.path, platformSlug = rom.platformSlug, platformId = rom.platformId, fileName = out.name, isDirectory = false,
+                    sizeBytes = out.length(), lastModified = out.lastModified(), titleId = SwitchContent.idFromName(out.name),
+                    romId = romId, baseRomId = romId, contentKind = f.contentKind, status = LocalRomStatus.LINKED,
+                ),
+            )
+            romDao.setAddOnState(f.fileId, out.path, false)
+        }
+        return wanted.map { it.second }
     }
 
     private suspend fun downloadMulti(

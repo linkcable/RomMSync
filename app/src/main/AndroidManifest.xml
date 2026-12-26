@@ -26,6 +26,9 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- Self-update from GitHub releases. Android asks the user to confirm each install. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!-- Handhelds have gamepads; touch is optional so the app installs on TV-style devices. -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
@@ -59,6 +62,8 @@
                 <data android:scheme="rommsync" android:host="conflicts" />
             </intent-filter>
         </activity>
+
+        <receiver android:name=".update.UpdateReceiver" android:exported="false" />
 
         <!-- WorkManager foreground service must declare the dataSync type on API 34+. -->
         <service

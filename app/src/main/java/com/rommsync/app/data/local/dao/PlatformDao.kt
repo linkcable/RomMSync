@@ -30,7 +30,13 @@ interface PlatformDao {
     @Query("UPDATE platforms SET mirrorEnabled = :enabled WHERE platformId = :id")
     suspend fun setMirrorEnabled(id: Long, enabled: Boolean)
 
-    /** Merge fresh server data while preserving user-owned columns (dir override, enabled flag). */
+    @Query("DELETE FROM platforms WHERE platformId NOT IN (:keep)")
+    suspend fun deleteExcept(keep: List<Long>)
+
+    /**
+     * Merge fresh server data while preserving user-owned columns (dir override, enabled flag).
+     * Platforms the server no longer has are dropped: they would claim folders of current ones.
+     */
     @Transaction
     suspend fun mergeFromServer(fresh: List<PlatformEntity>) {
         val existing = getAll().associateBy { it.platformId }
@@ -39,5 +45,6 @@ interface PlatformDao {
                 f.copy(localRomDir = e.localRomDir, mirrorEnabled = e.mirrorEnabled)
             } ?: f
         })
+        if (fresh.isNotEmpty()) deleteExcept(fresh.map { it.platformId })
     }
 }

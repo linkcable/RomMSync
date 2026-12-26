@@ -70,6 +70,11 @@ data class AppSettings(
     val screenMode: ScreenMode = ScreenMode.DUAL,
     val lastSyncAt: Long? = null,
     val serverVersion: String? = null,
+    /** Look for new versions on GitHub once a day. */
+    val checkForUpdates: Boolean = true,
+    /** Version whose Home banner was put off, and the last one a notification was shown for. */
+    val dismissedUpdate: String? = null,
+    val notifiedUpdate: String? = null,
 ) {
     val isConfigured: Boolean get() = serverUrl.isNotBlank() && apiToken.isNotBlank()
 
@@ -123,6 +128,9 @@ class SecurePrefs @Inject constructor(@ApplicationContext private val context: C
             putString(K_SCREEN, next.screenMode.name)
             putLong(K_LAST_SYNC, next.lastSyncAt ?: -1L)
             putString(K_VERSION, next.serverVersion)
+            putBoolean(K_CHECK_UPDATES, next.checkForUpdates)
+            putString(K_DISMISSED_UPDATE, next.dismissedUpdate)
+            putString(K_NOTIFIED_UPDATE, next.notifiedUpdate)
         }
         _settings.value = next
     }
@@ -152,6 +160,9 @@ class SecurePrefs @Inject constructor(@ApplicationContext private val context: C
         screenMode = runCatching { ScreenMode.valueOf(prefs.getString(K_SCREEN, null)!!) }.getOrDefault(ScreenMode.DUAL),
         lastSyncAt = prefs.getLong(K_LAST_SYNC, -1L).takeIf { it > 0 },
         serverVersion = prefs.getString(K_VERSION, null),
+        checkForUpdates = prefs.getBoolean(K_CHECK_UPDATES, true),
+        dismissedUpdate = prefs.getString(K_DISMISSED_UPDATE, null),
+        notifiedUpdate = prefs.getString(K_NOTIFIED_UPDATE, null),
     )
 
     /**
@@ -204,5 +215,8 @@ class SecurePrefs @Inject constructor(@ApplicationContext private val context: C
         const val K_SCREEN = "screen_mode"
         const val K_LAST_SYNC = "last_sync"
         const val K_VERSION = "server_version"
+        const val K_CHECK_UPDATES = "check_updates"
+        const val K_DISMISSED_UPDATE = "dismissed_update"
+        const val K_NOTIFIED_UPDATE = "notified_update"
     }
 }

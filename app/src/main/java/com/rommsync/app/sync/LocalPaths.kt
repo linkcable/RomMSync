@@ -126,7 +126,7 @@ class LocalPaths @Inject constructor(private val prefs: SecurePrefs) {
             "cheats", "config", "configs", "gpu_drivers", "log", "logs", "nand", "sdmc", "shaders",
             "sysdata", "save-backups", "saves", "save", "states", "savestates", "screenshots",
             "media", "images", "videos", "manuals", "covers", "artwork", "boxart", "snap", "snaps",
-            "bios", "system", "firmware", "keys", "load", "dump", "cache", "amiibo", "updates", "dlc",
+            "bios", "system", "firmware", "keys", "load", "dump", "cache", "amiibo", "update", "updates", "dlc", "dlcs",
         )
 
         private val IGNORED_EXTENSIONS = setOf(

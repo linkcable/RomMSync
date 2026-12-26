@@ -42,6 +42,7 @@ data class DashboardState(
 @HiltViewModel
 class DashboardViewModel @Inject constructor(
     private val repo: SyncRepository,
+    private val updater: com.rommsync.app.update.AppUpdater,
     logDao: com.rommsync.app.data.local.dao.SyncLogDao,
 ) : ViewModel() {
 
@@ -60,6 +61,10 @@ class DashboardViewModel @Inject constructor(
                 .collect { repo.checkServer() }
         }
     }
+
+    val update = updater.state
+    fun installUpdate(r: com.rommsync.app.update.AppRelease) = updater.update(r)
+    fun dismissUpdate(r: com.rommsync.app.update.AppRelease) = updater.dismiss(r)
 
     fun syncNow() = repo.syncNow()
     fun stopAll() = repo.stopAll()

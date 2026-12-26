@@ -30,6 +30,7 @@ class RomMSyncApp : Application(), Configuration.Provider, ImageLoaderFactory {
     @Inject lateinit var watcher: RomDirectoryWatcher
     @Inject lateinit var scheduler: SyncScheduler
     @Inject lateinit var prefs: SecurePrefs
+    @Inject lateinit var updater: com.rommsync.app.update.AppUpdater
     @Inject lateinit var okHttp: OkHttpClient
 
     /** Process-wide scope for watchers and one-off startup work. */
@@ -61,6 +62,13 @@ class RomMSyncApp : Application(), Configuration.Provider, ImageLoaderFactory {
         }
         appScope.launch {
             prefs.settings.map { it.maxConcurrentTransfers }.distinctUntilChanged().collect { scheduler.rebalance() }
+        }
+
+        appScope.launch {
+            prefs.settings.map { it.checkForUpdates }.distinctUntilChanged().collect { on ->
+                com.rommsync.app.update.UpdateCheckWorker.schedule(this@RomMSyncApp, on)
+                if (on) updater.check(quiet = true)
+            }
         }
 
         // Restart folder watchers whenever the server/mirror settings change.

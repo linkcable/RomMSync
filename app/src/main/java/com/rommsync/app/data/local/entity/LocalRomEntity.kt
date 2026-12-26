@@ -30,4 +30,8 @@ data class LocalRomEntity(
     val status: LocalRomStatus = LocalRomStatus.PENDING,
     val lastError: String? = null,
     val scannedAt: Long = System.currentTimeMillis(),
+    /** `UPDATE` or `DLC` for Switch add-ons; these rows are managed by AddOnReconciler. */
+    val contentKind: String? = null,
+    /** Server game an add-on belongs to. Unlike [romId], also set before it's uploaded. */
+    val baseRomId: Long? = null,
 )

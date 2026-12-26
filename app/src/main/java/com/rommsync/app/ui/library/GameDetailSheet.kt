@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rommsync.app.data.local.entity.EmulatorProfileEntity
+import com.rommsync.app.sync.SwitchContent
 import com.rommsync.app.sync.formatBytes
 import com.rommsync.app.ui.components.PlatformBadge
 import com.rommsync.app.ui.components.StatusPill
@@ -85,6 +86,8 @@ fun GameDetailSheet(d: DetailState, vm: LibraryViewModel, onDismiss: () -> Unit)
                     Spacer(Modifier.width(6.dp)); Text(if (download) "Download" else "Force Re-sync")
                 }
             }
+
+            if (d.addOns.isNotEmpty()) AddOns(d, vm)
 
             HorizontalDivider()
             Text("Saves", style = MaterialTheme.typography.titleMedium)
@@ -141,6 +144,34 @@ fun GameDetailSheet(d: DetailState, vm: LibraryViewModel, onDismiss: () -> Unit)
             }
             Spacer(Modifier.height(16.dp))
         }
+    }
+}
+
+@Composable
+private fun AddOns(d: DetailState, vm: LibraryViewModel) {
+    val onDevice = d.item.row.localPath != null
+    HorizontalDivider()
+    Text("Updates and DLC", style = MaterialTheme.typography.titleMedium)
+    if (onDevice && d.missingAddOns.isNotEmpty()) {
+        Button(onClick = { vm.downloadAddOns(d) }, enabled = !d.addOnsDownloading) {
+            Icon(Icons.Rounded.CloudDownload, null)
+            Spacer(Modifier.width(6.dp))
+            Text(if (d.addOnsDownloading) "Downloading…" else "Download missing (${d.missingAddOns.sumOf { it.sizeBytes }.formatBytes()})")
+        }
+    }
+    // What's missing first, outdated updates last.
+    d.addOns.sortedBy { if (it.superseded) 2 else if (it.localPath != null) 1 else 0 }.forEach { f ->
+        val state = when {
+            f.localPath != null -> "On this device"
+            f.superseded -> "Not needed, there's a newer update"
+            onDevice -> "Not downloaded"
+            else -> "Comes with the game"
+        }
+        ListItem(
+            headlineContent = { Text(f.fileName) },
+            supportingContent = { Text("${SwitchContent.label(f.contentKind)} • ${f.sizeBytes.formatBytes()} • $state") },
+            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        )
     }
 }
 

@@ -82,7 +82,9 @@ class SyncRepository @Inject constructor(
 
     suspend fun resume(item: TransferItem) {
         when (item.direction) {
-            TransferDirection.DOWNLOAD -> item.romId?.let { romDao.byId(it) }?.let(scheduler::enqueueDownload)
+            TransferDirection.DOWNLOAD -> item.romId?.let { romDao.byId(it) }?.let {
+                if (item.key.startsWith(SyncScheduler.KEY_ADD_ONS)) scheduler.enqueueAddOns(it, item.totalBytes) else scheduler.enqueueDownload(it)
+            }
             TransferDirection.UPLOAD -> item.localPath?.let { localDao.byPath(it) }?.let(scheduler::enqueueUpload)
         }
     }

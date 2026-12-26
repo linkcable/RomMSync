@@ -13,6 +13,17 @@ object RomMatching {
     private val TAGS = Regex("""\([^)]*\)|\[[^]]*]""")
     private val EXTENSION = Regex("""\.[A-Za-z0-9]{1,5}$""")
 
+    /**
+     * RomM can list one system twice (say, two "Xbox 360" entries), and both use the same folder here.
+     * Groups platform ids by folder, keyed by the one with the most games, so files that belong to
+     * one entry aren't taken for unknown files of the other.
+     */
+    fun platformGroups(folders: Map<Long, String>, romCounts: Map<Long, Int>): Map<Long, List<Long>> =
+        folders.keys.groupBy { folders.getValue(it) }.values.associate { ids ->
+            val sorted = ids.sortedWith(compareByDescending<Long> { romCounts[it] ?: 0 }.thenBy { it })
+            sorted.first() to sorted
+        }
+
     /** Name without a file extension. Unlike `substringBeforeLast('.')`, `Mario vs. Donkey Kong` survives. */
     fun stem(name: String): String = name.replace(EXTENSION, "")
 

@@ -50,6 +50,7 @@ import com.rommsync.app.ui.components.SyncSavesButton
 import com.rommsync.app.ui.components.BulkApprovalCard
 import com.rommsync.app.ui.components.ClearFailedButton
 import com.rommsync.app.ui.components.TransferRow
+import com.rommsync.app.ui.components.UpdateBanner
 import com.rommsync.app.ui.components.dpadFocusRing
 import com.rommsync.app.ui.components.relativeTime
 import com.rommsync.app.ui.components.rememberFocusSource
@@ -69,6 +70,7 @@ fun DashboardScreen(
     vm: DashboardViewModel = hiltViewModel(),
 ) {
     val s by vm.state.collectAsStateWithLifecycle()
+    val update by vm.update.collectAsStateWithLifecycle()
     val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
         android.content.res.Configuration.ORIENTATION_LANDSCAPE
     LazyColumn(
@@ -84,6 +86,7 @@ fun DashboardScreen(
                 ConflictBanner(s.conflicts, onOpenConflicts)
             }
         }
+        item { UpdateBanner(update, s.settings.dismissedUpdate, vm::installUpdate, vm::dismissUpdate) }
         s.pendingBulk?.let { (dl, ul, bytes) ->
             item { BulkApprovalCard(dl, ul, bytes, onApprove = vm::approveBulk, onDismiss = vm::dismissBulk) }
         }

@@ -11,6 +11,7 @@ import com.rommsync.app.data.remote.dto.SyncAction
 import com.rommsync.app.data.remote.dto.SyncOperation
 import com.rommsync.app.sync.HashAndTitleIdUtil
 import com.rommsync.app.sync.RomMatching
+import com.rommsync.app.sync.SwitchContent
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -111,16 +112,19 @@ object RommParsers {
 
     private fun romFiles(o: JsonObject, rom: RomManifestEntity): List<RomFileEntity> {
         val arr = (o["files"] as? JsonArray)?.filterIsInstance<JsonObject>() ?: return emptyList()
+        val switch = SwitchContent.isSwitch(rom.platformSlug, rom.platformFsSlug)
         return arr.mapNotNull { f ->
             val fid = f.long("id") ?: return@mapNotNull null
             val fileName = f.str("file_name") ?: return@mapNotNull null
+            val relative = relativeFilePath(rom, f, fileName)
             RomFileEntity(
                 fileId = fid,
                 romId = rom.romId,
                 fileName = fileName,
-                relativePath = relativeFilePath(rom, f, fileName),
+                relativePath = relative,
                 sizeBytes = f.long("file_size_bytes") ?: 0L,
                 md5Hash = f.str("md5_hash")?.lowercase(),
+                contentKind = if (switch) SwitchContent.serverKind(fileName, relative, f.str("category")) else null,
             )
         }
     }

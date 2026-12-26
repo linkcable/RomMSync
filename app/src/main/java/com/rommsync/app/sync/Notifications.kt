@@ -30,6 +30,8 @@ class Notifications @Inject constructor(@ApplicationContext private val context:
                     .apply { description = context.getString(R.string.channel_conflicts_desc) },
                 NotificationChannel(CH_SYNC, context.getString(R.string.channel_sync), NotificationManager.IMPORTANCE_MIN)
                     .apply { description = context.getString(R.string.channel_sync_desc) },
+                NotificationChannel(CH_UPDATES, context.getString(R.string.channel_updates), NotificationManager.IMPORTANCE_DEFAULT)
+                    .apply { description = context.getString(R.string.channel_updates_desc) },
             ),
         )
     }
@@ -84,6 +86,20 @@ class Notifications @Inject constructor(@ApplicationContext private val context:
         NotificationManagerCompat.from(context).notify(CONFLICT_BASE + conflictId.toInt(), n)
     }
 
+    /** Returns false if notifications are off, so it can be shown once they're allowed. */
+    fun notifyUpdate(version: String): Boolean {
+        if (!canPost()) return false
+        val n = NotificationCompat.Builder(context, CH_UPDATES)
+            .setSmallIcon(R.drawable.ic_stat_sync)
+            .setContentTitle("RomMSync $version is available")
+            .setContentText("Open the app to update.")
+            .setAutoCancel(true)
+            .setContentIntent(openAppIntent())
+            .build()
+        NotificationManagerCompat.from(context).notify(UPDATE_NOTIFICATION_ID, n)
+        return true
+    }
+
     fun cancelConflict(conflictId: Long) =
         NotificationManagerCompat.from(context).cancel(CONFLICT_BASE + conflictId.toInt())
 
@@ -99,6 +115,8 @@ class Notifications @Inject constructor(@ApplicationContext private val context:
         const val CH_TRANSFERS = "transfers"
         const val CH_CONFLICTS = "conflicts"
         const val CH_SYNC = "sync"
+        const val CH_UPDATES = "updates"
+        private const val UPDATE_NOTIFICATION_ID = 1002
         const val SYNC_NOTIFICATION_ID = 1001
         private const val CONFLICT_BASE = 50_000
     }

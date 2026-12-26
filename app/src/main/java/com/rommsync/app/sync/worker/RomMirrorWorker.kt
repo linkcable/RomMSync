@@ -73,7 +73,7 @@ class RomMirrorWorker @AssistedInject constructor(
                 if (prefs.current.selectedRomIds.any { it in present }) prefs.update { it.copy(selectedRomIds = it.selectedRomIds - present) }
                 val picked = prefs.current.selectedRomIds
                 val plan = if (!prefs.current.downloadOnlySelected) fullPlan
-                    else fullPlan.copy(toDownload = fullPlan.toDownload.filter { it.romId in picked })
+                    else fullPlan.copy(toDownload = fullPlan.toDownload.filter { it.romId in picked }, addOns = emptyList()) // offered on the game's page
                 // Uploads of files that turned out to be on the server already.
                 scheduler.cancelUploads(localDao.byStatus(LocalRomStatus.LINKED))
                 // Drop queued downloads that are no longer needed (e.g. left over from a wrong ROM root).
@@ -91,28 +91,31 @@ class RomMirrorWorker @AssistedInject constructor(
                 // Approved before (or explicitly approved just now): goes straight to the queue.
                 val (okDownloads, newDownloads) = plan.toDownload.partition { oneShot || scheduler.keyFor(it) in approved }
                 val (okUploads, newUploads) = uploads.partition { oneShot || scheduler.keyFor(it) in approved }
-                val newCount = newDownloads.size + newUploads.size
-                val newBytes = newDownloads.sumOf { it.fileSize } + newUploads.sumOf { it.sizeBytes }
+                val (okAddOns, newAddOns) = plan.addOns.partition { oneShot || scheduler.keyForAddOns(it.rom.romId) in approved }
+                val newCount = newDownloads.size + newAddOns.size + newUploads.size
+                val newBytes = newDownloads.sumOf { it.fileSize } + newAddOns.sumOf { it.bytes } + newUploads.sumOf { it.sizeBytes }
                 val needsApproval = newCount > BULK_MAX_ITEMS || newBytes > BULK_MAX_BYTES
 
                 val toQueueDl = if (needsApproval) okDownloads else plan.toDownload
                 val toQueueUl = if (needsApproval) okUploads else uploads
+                val toQueueAddOns = if (needsApproval) okAddOns else plan.addOns
                 toQueueDl.forEach(scheduler::enqueueDownload)
+                toQueueAddOns.forEach { scheduler.enqueueAddOns(it.rom, it.bytes) }
                 toQueueUl.forEach { local ->
                     localDao.setStatus(local.path, LocalRomStatus.UPLOAD_QUEUED)
                     scheduler.enqueueUpload(local)
                 }
-                val queuedKeys = toQueueDl.map(scheduler::keyFor) + toQueueUl.map(scheduler::keyFor)
+                val queuedKeys = toQueueDl.map(scheduler::keyFor) + toQueueAddOns.map { scheduler.keyForAddOns(it.rom.romId) } + toQueueUl.map(scheduler::keyFor)
                 if (needsApproval) {
                     prefs.update {
                         it.copy(
                             bulkDownloadApproved = false,
-                            pendingBulkDownload = "${newDownloads.size}|${newUploads.size}|$newBytes",
-                            pendingTransferKeys = (newDownloads.map(scheduler::keyFor) + newUploads.map(scheduler::keyFor)).toSet(),
+                            pendingBulkDownload = "${newDownloads.size + newAddOns.size}|${newUploads.size}|$newBytes",
+                            pendingTransferKeys = (newDownloads.map(scheduler::keyFor) + newAddOns.map { scheduler.keyForAddOns(it.rom.romId) } + newUploads.map(scheduler::keyFor)).toSet(),
                         )
                     }
                     logger.log(SyncLogType.INFO, "Large sync needs your OK",
-                        "${newDownloads.size} downloads and ${newUploads.size} uploads (${newBytes.formatBytes()}) are waiting for approval on the Home screen" +
+                        "${newDownloads.size + newAddOns.size} downloads and ${newUploads.size} uploads (${newBytes.formatBytes()}) are waiting for approval on the Home screen" +
                             if (queuedKeys.isNotEmpty()) "; ${queuedKeys.size} already-approved transfers continue." else "")
                 } else {
                     // Everything queued counts as approved from now on (restarts never re-ask).
@@ -121,7 +124,7 @@ class RomMirrorWorker @AssistedInject constructor(
                             approvedTransferKeys = if (oneShot) it.approvedTransferKeys + queuedKeys else it.approvedTransferKeys)
                     }
                     if (queuedKeys.isNotEmpty() || manual) {
-                        logger.log(SyncLogType.INFO, "Library reconciled", "${toQueueDl.size} to download, ${toQueueUl.size} to upload")
+                        logger.log(SyncLogType.INFO, "Library reconciled", "${toQueueDl.size + toQueueAddOns.size} to download, ${toQueueUl.size} to upload")
                     }
                 }
                 // Re-queue uploads interrupted by a crash/reboot.

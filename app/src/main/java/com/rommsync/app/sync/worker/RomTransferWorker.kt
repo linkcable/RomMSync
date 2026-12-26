@@ -62,6 +62,11 @@ class RomTransferWorker @AssistedInject constructor(
             when (direction) {
                 TransferDirection.DOWNLOAD -> {
                     val romId = inputData.getLong(KEY_ROM_ID, -1)
+                    if (key.startsWith(SyncScheduler.KEY_ADD_ONS)) {
+                        val files = downloader.downloadAddOns(romId, ::progress)
+                        logger.log(SyncLogType.ROM_DOWNLOAD, title, "Downloaded ${files.joinToString { it.name }}", details = files.joinToString("\n") { it.path })
+                        return Result.success()
+                    }
                     val file = downloader.download(romId, ::progress)
                     scheduler.deselect(romId)
                     logger.log(SyncLogType.ROM_DOWNLOAD, title, "Downloaded to ${file.absolutePath}")

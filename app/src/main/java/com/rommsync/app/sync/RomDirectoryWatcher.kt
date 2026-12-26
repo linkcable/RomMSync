@@ -38,7 +38,10 @@ class RomDirectoryWatcher @Inject constructor(
         if (!prefs.current.isConfigured || !prefs.current.mirrorRomsEnabled) return
         val dirs = platformDao.getAll().let { all ->
             all.filter { it.mirrorEnabled }.flatMap { listOf(paths.romDir(it)) + paths.extraRomDirs(it, all) }
-        }.filter { it.isDirectory }.distinct()
+        }.filter { it.isDirectory }.distinct().flatMap { dir ->
+            // `updates` and `dlc` folders beside Switch games are synced too.
+            listOf(dir) + dir.listFiles { f -> f.isDirectory && SwitchContent.kindOfFolders(listOf(f.name)) != null }.orEmpty()
+        }
         synchronized(observers) {
             for (dir in dirs) {
                 val obs = object : FileObserver(dir, MASK) {

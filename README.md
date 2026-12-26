@@ -10,8 +10,10 @@ companion and controller-friendly UI, and works on any Android 10+ device.
 |---|---|
 | **ROM pull** | Pages through `GET /api/roms?limit=1000` into Room, then queues a WorkManager download for every ROM missing locally. Downloads stream to `<name>.part`, resume with HTTP `Range`, check the size, then rename atomically. |
 | **ROM push** | A FileObserver on every platform folder (4 s debounce plus a file-stability check) and a periodic scan. A new file is matched by name+size, then MD5/SHA-1, then Title ID, then `/api/roms/by-hash`. It's uploaded only when nothing matches, using RomM's chunked upload (`/api/roms/upload/start` → `PUT` chunks → `/complete`). |
+| **Switch updates and DLC** | Recognised by title ID (file name, or the ticket inside an NSP), else by folder or name. Ones on the device are uploaded into their game's `update` / `dlc` folder in RomM (needs RomM 5.3+), never as separate games. Ones on the server are added to games you have: inside the game's folder, or in `updates/<game>/` beside a single-file game. Outdated updates are skipped. With *Only download games I choose*, get them from the game's page. |
 | **Saves** | Per-emulator profiles (path or SAF tree, File vs Folder, Filename / Title ID / Manual match). Folder saves are zipped deterministically (STORED, fixed timestamps, sorted entries), so the same content gives the same MD5 on every device. |
 | **Conflicts** | Uses `POST /api/sync/negotiate` and checks the result against a local baseline hash. A save is only ever overwritten on a clean fast-forward. In every other case the server copy is staged, a `pending_conflicts` row is written, and a high-priority notification deep-links to the side-by-side review screen: **Keep Local**, **Keep Server** or **Keep Both**. |
+| **App updates** | Checks this repo's GitHub releases once a day (can be turned off) and updates from **Settings → App updates** or the Home banner. The APK must match GitHub's SHA-256 and the installed app's signing key, and Android asks you to confirm. No RomM details are sent. |
 | **Older RomM** | If `/api/sync` isn't there (RomM < 4.9), a baseline-based planner uses `/api/saves`. The safety rules are the same. |
 
 ## Project layout
@@ -25,7 +27,7 @@ app/src/main/java/com/rommsync/app/
 │   └── repository/   SyncRepository, ServerSetupRepository
 ├── sync/
 │   ├── HashAndTitleIdUtil, DeterministicZipUtil
-│   ├── ManifestSync, RomReconciler, RomDownloader, RomUploader, RomDirectoryWatcher
+│   ├── ManifestSync, RomReconciler, AddOnReconciler, SwitchContent, RomDownloader, RomUploader, RomDirectoryWatcher
 │   ├── SaveDiscovery, SaveTransfer, SaveSyncEngine, ConflictResolver
 │   ├── storage/      StorageNode: File + SAF behind one interface
 │   └── worker/       RomMirrorWorker, RomTransferWorker, SaveSyncWorker, ConflictResolutionWorker, SyncScheduler
@@ -74,6 +76,8 @@ gradle wrapper --gradle-version 8.11.1   # once, if you don't use Android Studio
   format, or a folder), the old entry is hidden; so are empty 0-byte entries. Otherwise it shows as *Missing on Server*.
 * Folder games are downloaded file by file. RomM 5.x reports `has_multiple_files: false` for ones with subfolders, so
   the `files` list decides.
+* Adding an update or DLC to a single-file game makes RomM move that game into a folder of the same name. Its entry, saves and metadata stay.
+* If RomM lists a system twice (two entries with the same folder), they are synced as one.
 * A reverse proxy must allow 32 MiB request bodies (`client_max_body_size 64m;` in nginx).
 
 ## Running the demo (no real RomM needed)

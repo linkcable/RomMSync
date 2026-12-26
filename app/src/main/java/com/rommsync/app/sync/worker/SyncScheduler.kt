@@ -112,6 +112,16 @@ class SyncScheduler @Inject constructor(
         ),
     )
 
+    fun keyForAddOns(romId: Long) = "$KEY_ADD_ONS$romId"
+
+    /** Queues the updates and DLC a game on this device is missing. */
+    fun enqueueAddOns(rom: RomManifestEntity, bytes: Long) = queue(
+        PendingTransferEntity(
+            key = keyForAddOns(rom.romId), direction = TransferDirection.DOWNLOAD.name, romId = rom.romId, localPath = null,
+            title = "${rom.title}: updates and DLC", platformSlug = rom.platformSlug, sizeBytes = bytes,
+        ),
+    )
+
     /**
      * Downloads games the user picked. The pick is remembered until each game arrives, so an
      * interrupted download is picked up again by later syncs, and it needs no further approval.
@@ -134,7 +144,11 @@ class SyncScheduler @Inject constructor(
     fun setDownloadOnlySelected(on: Boolean) {
         prefs.update { it.copy(downloadOnlySelected = on, pendingBulkDownload = null, pendingTransferKeys = emptySet(), bulkDownloadApproved = false) }
         // Whole-library downloads stop; their `.part` files stay so picking the game later resumes it.
-        if (on) scope.launch { cancelDownloadsExcept(prefs.current.selectedRomIds) }
+        if (on) scope.launch {
+            cancelDownloadsExcept(prefs.current.selectedRomIds)
+            pendingDao.downloads().filter { it.key.startsWith(KEY_ADD_ONS) }.forEach { pendingDao.delete(it.key) }
+            activeTransfers().mapNotNull { it.keyTag() }.filter { it.startsWith(KEY_ADD_ONS) }.forEach(wm::cancelUniqueWork)
+        }
     }
 
     fun enqueueUpload(local: LocalRomEntity) = queue(
@@ -248,7 +262,7 @@ class SyncScheduler @Inject constructor(
 
     /** Cancels queued ROM downloads whose ROM isn't in [keep] (stale plans from earlier runs). */
     suspend fun cancelDownloadsExcept(keep: Set<Long>) {
-        pendingDao.downloads().filter { it.romId != null && it.romId !in keep }.forEach { pendingDao.delete(it.key) }
+        pendingDao.downloads().filter { it.key.startsWith("dl-") && it.romId != null && it.romId !in keep }.forEach { pendingDao.delete(it.key) }
         val infos = runCatching { wm.getWorkInfosByTag(TAG_TRANSFER).get() }.getOrDefault(emptyList())
         infos.filter { !it.state.isFinished }.forEach { info ->
             val key = info.tags.firstOrNull { it.startsWith(TAG_KEY) }?.removePrefix(TAG_KEY) ?: return@forEach
@@ -356,7 +370,7 @@ class SyncScheduler @Inject constructor(
                 else -> TransferState.QUEUED
             },
             error = outputData.getString(KEY_ERROR),
-            romId = key.removePrefix("dl-").toLongOrNull()?.takeIf { key.startsWith("dl-") },
+            romId = key.removePrefix("dl-").removePrefix(KEY_ADD_ONS).toLongOrNull()?.takeIf { !key.startsWith("ul-") },
             localPath = tag(TAG_PATH),
         )
     }
@@ -374,6 +388,8 @@ class SyncScheduler @Inject constructor(
         const val TAG_DIRECTION = "direction:"
         const val TAG_SIZE = "size:"
         const val TAG_PATH = "path:"
+        /** Key prefix of update/DLC downloads (`dl-` is a whole game). */
+        const val KEY_ADD_ONS = "ad-"
         const val KEY_PHASE = "phase"
         const val KEY_DONE = "done"
         const val KEY_TOTAL = "total"

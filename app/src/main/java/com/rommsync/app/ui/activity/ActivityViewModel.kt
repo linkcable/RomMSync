@@ -41,6 +41,7 @@ class ActivityViewModel @Inject constructor(
     private val setup: ServerSetupRepository,
     private val scheduler: SyncScheduler,
     private val paths: LocalPaths,
+    private val updater: com.rommsync.app.update.AppUpdater,
 ) : ViewModel() {
 
     val filter = MutableStateFlow(LogFilter.ALL)
@@ -64,6 +65,10 @@ class ActivityViewModel @Inject constructor(
         val after = prefs.current
         if (before.syncIntervalHours != after.syncIntervalHours || before.wifiOnly != after.wifiOnly) scheduler.schedulePeriodic()
     }
+
+    val update = updater.state
+    fun checkForUpdate() = updater.checkNow()
+    fun installUpdate(r: com.rommsync.app.update.AppRelease) = updater.update(r)
 
     fun setDownloadOnlySelected(on: Boolean) = scheduler.setDownloadOnlySelected(on)
 

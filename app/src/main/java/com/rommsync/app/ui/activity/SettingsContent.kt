@@ -67,8 +67,10 @@ import com.rommsync.app.data.local.entity.PlatformEntity
 import com.rommsync.app.data.prefs.ScreenMode
 import com.rommsync.app.data.prefs.ThemeMode
 import com.rommsync.app.sync.storage.StorageResolver
+import com.rommsync.app.ui.components.UpdateProgress
 import com.rommsync.app.ui.theme.StatusError
 import com.rommsync.app.ui.theme.StatusSynced
+import com.rommsync.app.update.UpdateState
 
 private val INTERVALS = listOf(0 to "Manual", 1 to "1 h", 3 to "3 h", 6 to "6 h", 12 to "12 h", 24 to "24 h")
 
@@ -173,6 +175,19 @@ fun SettingsContent(vm: ActivityViewModel, padding: PaddingValues) {
                     }
                 }
                 ToggleRow("Material You accents", "Use wallpaper colours (Android 12+)", s.dynamicColor) { v -> vm.update { it.copy(dynamicColor = v) } }
+            }
+        }
+        item {
+            val update by vm.update.collectAsStateWithLifecycle()
+            SettingsCard("App updates") {
+                Text("Installed: RomMSync ${com.rommsync.app.BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleSmall)
+                val release = (update as? UpdateState.Available)?.release ?: (update as? UpdateState.Failed)?.release
+                release?.let { Text("Available: ${it.version}", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) }
+                UpdateProgress(update, notesLines = 40)
+                val busy = update is UpdateState.Checking || update is UpdateState.Downloading || update is UpdateState.Installing
+                if (release != null) Button(onClick = { vm.installUpdate(release) }) { Text("Update") }
+                else FilledTonalButton(onClick = vm::checkForUpdate, enabled = !busy) { Text("Check now") }
+                ToggleRow("Check for updates daily", "Asks GitHub for new versions. Nothing installs until you tap Update", s.checkForUpdates) { v -> vm.update { it.copy(checkForUpdates = v) } }
             }
         }
         item {
