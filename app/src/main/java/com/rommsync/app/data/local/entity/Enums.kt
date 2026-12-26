@@ -38,6 +38,9 @@ enum class LocalRomStatus {
 
     /** Could not be uploaded or matched (see lastError). */
     UNMATCHED,
+
+    /** The user cancelled its upload; not uploaded again unless they ask or the file changes. */
+    CANCELLED,
 }
 
 enum class SyncLogType {

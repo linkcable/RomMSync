@@ -10,6 +10,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.rommsync.app.data.local.entity.LocalRomStatus
 import com.rommsync.app.data.local.entity.SyncLogType
+import com.rommsync.app.BuildConfig
 import com.rommsync.app.data.local.dao.LocalRomDao
 import com.rommsync.app.data.local.dao.RomManifestDao
 import com.rommsync.app.data.prefs.SecurePrefs
@@ -60,7 +61,10 @@ class RomMirrorWorker @AssistedInject constructor(
                 phase("Fetching platforms")
                 manifest.refreshPlatforms()
                 phase("Fetching ROM index")
-                manifest.refreshRoms { done, total -> phaseAsync("Fetching ROM index ($done${total?.let { "/$it" } ?: ""})") }
+                // The slow, complete refresh: once per app version, then weekly in the background.
+                val full = prefs.current.let { it.fullIndexBy != BuildConfig.VERSION_CODE || (!manual && System.currentTimeMillis() - it.fullIndexAt > FULL_INDEX_EVERY_MS) }
+                manifest.refreshRoms(full) { done, total -> phaseAsync("Fetching ROM index ($done${total?.let { "/$it" } ?: ""})") }
+                if (full) prefs.update { it.copy(fullIndexAt = System.currentTimeMillis(), fullIndexBy = BuildConfig.VERSION_CODE) }
             }
 
             if (settings.mirrorRomsEnabled && !settings.romRootConfirmed) {
@@ -157,6 +161,7 @@ class RomMirrorWorker @AssistedInject constructor(
         /** Above either limit, a sync pass waits for the user's OK before transferring. */
         const val BULK_MAX_ITEMS = 20
         const val BULK_MAX_BYTES = 20L * 1024 * 1024 * 1024
+        private const val FULL_INDEX_EVERY_MS = 7 * 24 * 3600 * 1000L
         const val KEY_MANUAL = "manual"
         const val KEY_SKIP_MANIFEST = "skip_manifest"
     }

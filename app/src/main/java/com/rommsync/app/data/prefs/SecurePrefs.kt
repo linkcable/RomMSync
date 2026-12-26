@@ -70,6 +70,9 @@ data class AppSettings(
     val screenMode: ScreenMode = ScreenMode.DUAL,
     val lastSyncAt: Long? = null,
     val serverVersion: String? = null,
+    /** When, and by which app version, every game's file list was last fetched ([com.rommsync.app.sync.ManifestSync]). */
+    val fullIndexAt: Long = 0L,
+    val fullIndexBy: Int = 0,
     /** Look for new versions on GitHub once a day. */
     val checkForUpdates: Boolean = true,
     /** Version whose Home banner was put off, and the last one a notification was shown for. */
@@ -128,6 +131,8 @@ class SecurePrefs @Inject constructor(@ApplicationContext private val context: C
             putString(K_SCREEN, next.screenMode.name)
             putLong(K_LAST_SYNC, next.lastSyncAt ?: -1L)
             putString(K_VERSION, next.serverVersion)
+            putLong(K_FULL_INDEX, next.fullIndexAt)
+            putInt(K_FULL_INDEX_BY, next.fullIndexBy)
             putBoolean(K_CHECK_UPDATES, next.checkForUpdates)
             putString(K_DISMISSED_UPDATE, next.dismissedUpdate)
             putString(K_NOTIFIED_UPDATE, next.notifiedUpdate)
@@ -160,6 +165,8 @@ class SecurePrefs @Inject constructor(@ApplicationContext private val context: C
         screenMode = runCatching { ScreenMode.valueOf(prefs.getString(K_SCREEN, null)!!) }.getOrDefault(ScreenMode.DUAL),
         lastSyncAt = prefs.getLong(K_LAST_SYNC, -1L).takeIf { it > 0 },
         serverVersion = prefs.getString(K_VERSION, null),
+        fullIndexAt = prefs.getLong(K_FULL_INDEX, 0L),
+        fullIndexBy = prefs.getInt(K_FULL_INDEX_BY, 0),
         checkForUpdates = prefs.getBoolean(K_CHECK_UPDATES, true),
         dismissedUpdate = prefs.getString(K_DISMISSED_UPDATE, null),
         notifiedUpdate = prefs.getString(K_NOTIFIED_UPDATE, null),
@@ -214,6 +221,8 @@ class SecurePrefs @Inject constructor(@ApplicationContext private val context: C
         const val K_DYNAMIC = "dynamic_color"
         const val K_SCREEN = "screen_mode"
         const val K_LAST_SYNC = "last_sync"
+        const val K_FULL_INDEX = "full_index_at"
+        const val K_FULL_INDEX_BY = "full_index_by"
         const val K_VERSION = "server_version"
         const val K_CHECK_UPDATES = "check_updates"
         const val K_DISMISSED_UPDATE = "dismissed_update"

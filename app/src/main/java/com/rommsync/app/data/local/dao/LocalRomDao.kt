@@ -23,6 +23,10 @@ interface LocalRomDao {
     @Query("UPDATE local_roms SET status = :status, lastError = :error WHERE path = :path")
     suspend fun setStatus(path: String, status: LocalRomStatus, error: String? = null)
 
+    /** Remembers that the user doesn't want this file uploaded, unless the upload has just finished. */
+    @Query("UPDATE local_roms SET status = 'CANCELLED', lastError = 'Upload cancelled' WHERE path = :path AND status NOT IN ('LINKED', 'AWAITING_INDEX')")
+    suspend fun setUploadCancelled(path: String)
+
     @Query("UPDATE local_roms SET romId = :romId, status = 'LINKED', lastError = NULL WHERE path = :path")
     suspend fun link(path: String, romId: Long)
 

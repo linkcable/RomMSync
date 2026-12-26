@@ -32,6 +32,9 @@ interface RomManifestDao {
     @Query("SELECT * FROM rom_manifest WHERE romId = :romId")
     suspend fun byId(romId: Long): RomManifestEntity?
 
+    @Query("SELECT * FROM rom_manifest WHERE romId IN (:romIds)")
+    suspend fun byIds(romIds: List<Long>): List<RomManifestEntity>
+
     @Query("SELECT * FROM rom_manifest WHERE romId = :romId")
     fun observeById(romId: Long): Flow<RomManifestEntity?>
 

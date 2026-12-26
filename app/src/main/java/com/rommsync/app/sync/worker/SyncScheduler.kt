@@ -12,6 +12,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.rommsync.app.data.local.dao.LocalRomDao
 import com.rommsync.app.data.local.dao.PendingTransferDao
 import com.rommsync.app.data.local.entity.ConflictResolution
 import com.rommsync.app.data.local.entity.PendingTransferEntity
@@ -44,6 +45,7 @@ class SyncScheduler @Inject constructor(
     private val prefs: SecurePrefs,
     private val tracker: TransferTracker,
     private val pendingDao: PendingTransferDao,
+    private val localDao: LocalRomDao,
 ) {
     private val wm get() = WorkManager.getInstance(context)
 
@@ -294,6 +296,7 @@ class SyncScheduler @Inject constructor(
         tracker.remove(item.key)
         scope.launch {
             if (item.state == TransferState.FAILED) dismissFailures { it.keyTag() == item.key }
+            else if (item.direction == TransferDirection.UPLOAD) item.localPath?.let { localDao.setUploadCancelled(it) }
             pendingDao.delete(item.key); pump()
         }
     }

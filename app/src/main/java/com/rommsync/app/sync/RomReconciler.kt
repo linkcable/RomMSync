@@ -216,18 +216,22 @@ class RomReconciler @Inject constructor(
         if (entity.md5Hash != null) {
             val remote = runCatching { api.romByHash(md5 = entity.md5Hash, sha1 = entity.sha1Hash) }.getOrNull()
             val body = remote?.takeIf { it.isSuccessful }?.body()
-            val match = body?.let { json ->
-                (json as? kotlinx.serialization.json.JsonObject)?.let(RommParsers::rom)
-                    ?: RommParsers.romPage(json).items.firstOrNull()
+            val found = body?.let { json ->
+                if ((json as? kotlinx.serialization.json.JsonObject)?.let(RommParsers::rom) != null) RommParsers.romPage(kotlinx.serialization.json.JsonArray(listOf(json)))
+                else RommParsers.romPage(json)
             }
+            val match = found?.items?.firstOrNull()
             if (match != null && romDao.byId(match.romId)?.hiddenReason == null && match.hiddenReason == null) {
-                romDao.mergePage(listOf(match), emptyList())
+                val files = found.files.filter { it.romId == match.romId }
+                // Without its files the entry is incomplete: no date makes the next sync fetch it again.
+                romDao.mergePage(listOf(if (files.isEmpty()) match.copy(updatedAt = null) else match), files)
                 return link(entity, match, "found on server by hash")
             }
         }
 
         // 6. Unknown to the server → upload candidate.
-        entity = entity.copy(romId = null, status = LocalRomStatus.UNMATCHED, lastError = null)
+        entity = if (unchanged && cached!!.status == LocalRomStatus.CANCELLED) entity.copy(romId = null)
+            else entity.copy(romId = null, status = LocalRomStatus.UNMATCHED, lastError = null)
         localDao.upsert(entity)
         return entity
     }

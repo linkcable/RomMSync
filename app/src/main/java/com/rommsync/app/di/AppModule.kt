@@ -14,6 +14,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
@@ -58,6 +60,9 @@ object NetworkModule {
                     redactHeader("Authorization")
                 })
             }
+            // Folder games fetch several small files at once, reusing their connections.
+            .dispatcher(Dispatcher().apply { maxRequestsPerHost = 16 })
+            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
             .connectTimeout(20, TimeUnit.SECONDS)
             // Long reads/writes: RomM may take a while to assemble a 20 GB upload on /complete.
             .readTimeout(5, TimeUnit.MINUTES)

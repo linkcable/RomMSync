@@ -19,7 +19,7 @@ android {
         minSdk = 29
         targetSdk = 35
         // Overridable to test updating: -PtestVersion=9 gives 0.0.9.
-        versionCode = (findProperty("testVersion") as String?)?.toInt() ?: 6
+        versionCode = (findProperty("testVersion") as String?)?.toInt() ?: 7
         versionName = "0.0.$versionCode"
         buildConfigField("String", "UPDATE_URL", "\"${findProperty("testUpdateUrl") ?: "https://api.github.com/repos/linkcable/RomMSync/releases?per_page=20"}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

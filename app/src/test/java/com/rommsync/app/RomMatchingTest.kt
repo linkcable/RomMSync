@@ -113,4 +113,16 @@ class RomMatchingTest {
         assertEquals(emptyList<String>(), extras(1))
         assertEquals(emptyList<String>(), extras(2))
     }
+
+    @Test fun onlyChangedEntriesNeedTheirFilesFetched() {
+        val listed = rom(1, "Game", size = 5).copy(updatedAt = "2026-12-26T10:00:00Z")
+        val cached = listed.copy(hasMultipleFiles = true, localPath = "/roms/Game", linkedAt = 1, unavailableReason = "404", hiddenReason = "x")
+        assertTrue(RomMatching.sameEntry(cached, listed))
+        assertFalse(RomMatching.sameEntry(cached, listed.copy(updatedAt = "2026-12-26T11:00:00Z")))
+        assertFalse(RomMatching.sameEntry(cached, listed.copy(fileSize = 6)))
+        assertFalse(RomMatching.sameEntry(cached, listed.copy(serverFileMissing = true)))
+        // No date (stored without its files, or a server that sends none): never trusted.
+        assertFalse(RomMatching.sameEntry(cached.copy(updatedAt = null), listed))
+        assertFalse(RomMatching.sameEntry(cached.copy(updatedAt = null), listed.copy(updatedAt = null)))
+    }
 }

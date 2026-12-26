@@ -71,7 +71,7 @@ class AddOnReconciler @Inject constructor(
                 val entity = save(platform, f, romId, romId.takeIf { handled },
                     if (unsupported) "Adding updates and DLC to a game needs RomM 5.3 or newer." else null) ?: continue
                 keep += f.file.path
-                if (!handled && !unsupported && !rom.serverFileMissing) toUpload += entity
+                if (!handled && !unsupported && !rom.serverFileMissing && entity.status != LocalRomStatus.CANCELLED) toUpload += entity
             }
 
             // RomM's whole-game download is one zip with everything in it.
@@ -139,7 +139,11 @@ class AddOnReconciler @Inject constructor(
             path = f.file.path, platformSlug = platform.slug, platformId = platform.platformId, fileName = f.file.name,
             isDirectory = false, sizeBytes = f.file.length(), lastModified = f.file.lastModified(), titleId = f.info.titleId,
             romId = romId, baseRomId = baseRomId, contentKind = f.info.kind,
-            status = if (romId != null) LocalRomStatus.LINKED else LocalRomStatus.UNMATCHED,
+            status = when {
+                romId != null -> LocalRomStatus.LINKED
+                unchanged && cached!!.status == LocalRomStatus.CANCELLED -> LocalRomStatus.CANCELLED
+                else -> LocalRomStatus.UNMATCHED
+            },
             lastError = error ?: cached?.lastError?.takeIf { unchanged && romId == null && cached.baseRomId == baseRomId && baseRomId != null },
         )
         localDao.upsert(entity)

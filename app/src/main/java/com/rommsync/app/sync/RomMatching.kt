@@ -6,6 +6,13 @@ import com.rommsync.app.data.local.entity.RomManifestEntity
 /** Pure name/size matching rules shared by the manifest refresh, reconciler and downloader. */
 object RomMatching {
 
+    /** Whether [listed], from a list without files, shows that nothing about a [cached] game changed. */
+    fun sameEntry(cached: RomManifestEntity, listed: RomManifestEntity): Boolean {
+        fun RomManifestEntity.asListed() = copy(hasMultipleFiles = false, localPath = null, linkedAt = null, unavailableReason = null, hiddenReason = null)
+        return listed.updatedAt != null && cached.asListed() == listed.asListed()
+    }
+
+
     /** Why a server entry is kept out of the Library and the sync plan ([RomManifestEntity.hiddenReason]). */
     const val HIDDEN_EMPTY = "EMPTY"
     const val HIDDEN_REPLACED = "REPLACED"

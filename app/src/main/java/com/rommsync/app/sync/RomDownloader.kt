@@ -5,10 +5,17 @@ import com.rommsync.app.data.local.dao.PlatformDao
 import com.rommsync.app.data.local.dao.RomManifestDao
 import com.rommsync.app.data.local.entity.LocalRomEntity
 import com.rommsync.app.data.local.entity.LocalRomStatus
+import com.rommsync.app.data.local.entity.RomFileEntity
 import com.rommsync.app.data.local.entity.RomManifestEntity
 import com.rommsync.app.data.remote.ApiException
 import com.rommsync.app.data.remote.RommApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import okhttp3.ResponseBody
 import retrofit2.Response
 import java.io.File
@@ -36,18 +43,22 @@ class InsufficientStorageException(needed: Long, free: Long) :
 @Singleton
 class RomDownloader @Inject constructor(
     private val api: RommApi,
+    private val manifest: ManifestSync,
     private val romDao: RomManifestDao,
     private val localDao: LocalRomDao,
     private val platformDao: PlatformDao,
     private val paths: LocalPaths,
 ) {
+    /** Shared by all running downloads, so several folder games together don't swamp the server. */
+    private val smallFileSlots = Semaphore(SMALL_FILES_AT_ONCE)
+
     /** @param onProgress (bytesDone, totalBytes) */
     suspend fun download(romId: Long, onProgress: (Long, Long) -> Unit): File {
         val rom = romDao.byId(romId) ?: throw IOException("ROM $romId is no longer on the server")
         val platform = platformDao.byId(rom.platformId) ?: throw IOException("Unknown platform for ${rom.title}")
         val dir = paths.romDir(platform).apply { mkdirs() }
         if (!dir.isDirectory) throw IOException("Can't create ROM folder ${dir.absolutePath}. Grant All Files Access.")
-        val files = romDao.filesFor(romId)
+        var files = romDao.filesFor(romId)
         val multi = rom.hasMultipleFiles && files.isNotEmpty()
         val dest = File(dir, safeName(if (multi) rom.fileName else RomMatching.singleFileName(rom, files.singleOrNull())))
 
@@ -64,12 +75,7 @@ class RomDownloader @Inject constructor(
         if (needed + SAFETY_MARGIN > free) throw InsufficientStorageException(needed, free)
 
         if (multi) {
-            try {
-                downloadMulti(rom, files, dest, onProgress)
-            } catch (e: ApiException) {
-                if (e.code == 404) throw ServerFileMissingException(romId, rom.title)
-                throw e
-            }
+            files = withCurrentFiles(rom, files) { downloadMulti(rom, it, dest, onProgress); it }
         } else {
             val single = files.singleOrNull()
             val part = File(dir, "${dest.name}.part")
@@ -156,30 +162,69 @@ class RomDownloader @Inject constructor(
         return wanted.map { it.second }
     }
 
+    /**
+     * Runs [block] with the game's cached file list. RomM gives files new ids without marking the
+     * game as changed, so on a 404 the list is fetched again, and [block] retried if it differs.
+     */
+    private suspend fun <T> withCurrentFiles(rom: RomManifestEntity, files: List<RomFileEntity>, block: suspend (List<RomFileEntity>) -> T): T = try {
+        block(files)
+    } catch (e: ApiException) {
+        if (e.code != 404) throw e
+        val fresh = if (manifest.refreshRom(rom.romId)) romDao.filesFor(rom.romId) else emptyList()
+        if (fresh.isEmpty() || fresh.map { it.fileId to it.fileName } == files.map { it.fileId to it.fileName }) throw ServerFileMissingException(rom.romId, rom.title)
+        try { block(fresh) } catch (e2: ApiException) { if (e2.code == 404) throw ServerFileMissingException(rom.romId, rom.title) else throw e2 }
+    }
+
     private suspend fun downloadMulti(
         rom: RomManifestEntity,
-        files: List<com.rommsync.app.data.local.entity.RomFileEntity>,
+        files: List<RomFileEntity>,
         dest: File,
         onProgress: (Long, Long) -> Unit,
     ) {
         val temp = multiTemp(dest).apply { mkdirs() }
         val total = files.sumOf { it.sizeBytes }
-        var completedBytes = 0L
-        for (f in files) {
-            coroutineContext.ensureActive()
+        val root = temp.canonicalPath + File.separator
+        // Android's shared storage ignores case, so names that differ only in case are one file.
+        val targets = files.distinctBy { it.relativePath.lowercase() }.map { f ->
             val out = File(temp, f.relativePath)
-            if (!out.canonicalPath.startsWith(temp.canonicalPath)) throw IOException("Unsafe path ${f.relativePath}")
+            if (!out.canonicalPath.startsWith(root)) throw IOException("Unsafe path ${f.relativePath}")
+            f to out
+        }
+        val (present, missing) = targets.partition { (f, out) -> out.exists() && out.length() == f.sizeBytes }
+        var done = present.sumOf { it.first.sizeBytes }
+        val lock = Any()
+
+        suspend fun fetch(f: RomFileEntity, out: File) {
+            coroutineContext.ensureActive()
             out.parentFile?.mkdirs()
-            if (out.exists() && out.length() == f.sizeBytes) { completedBytes += f.sizeBytes; continue }
             val part = File(out.parentFile, "${out.name}.part")
-            val base = completedBytes
-            streamToPart(part, f.sizeBytes, { done, _ -> onProgress(base + done, total) }) { range ->
+            var counted = 0L
+            streamToPart(part, f.sizeBytes, { bytes, _ -> synchronized(lock) { done += bytes - counted; counted = bytes; onProgress(done, total) } }) { range ->
                 api.downloadRomFile(f.fileId, f.fileName, range)
             }
             if (f.sizeBytes > 0 && part.length() != f.sizeBytes) throw IOException("${f.fileName} was truncated")
             // (multi-file: a 404 on any file surfaces as ApiException; handled by the caller)
             if (!part.renameTo(out)) throw IOException("Could not finalise ${f.fileName}")
-            completedBytes += f.sizeBytes
+        }
+
+        // Waiting for each reply takes far longer than receiving a small file, so fetch several at once.
+        val (small, large) = missing.partition { it.first.sizeBytes < SMALL_FILE }
+        withContext(Dispatchers.IO) {
+            coroutineScope {
+                val queue = small.iterator()
+                repeat(minOf(SMALL_FILES_AT_ONCE, small.size)) {
+                    launch {
+                        while (true) {
+                            val (f, out) = synchronized(queue) { if (queue.hasNext()) queue.next() else null } ?: break
+                            smallFileSlots.withPermit { fetch(f, out) }
+                        }
+                    }
+                }
+            }
+            large.forEach { (f, out) -> fetch(f, out) }
+            // Left over from an interrupted download of a version that has since changed on the server.
+            val wanted = targets.mapTo(HashSet()) { it.second.path.lowercase() }
+            temp.walkBottomUp().filter { it.isFile && it.path.lowercase() !in wanted }.forEach { it.delete() }
         }
         if (dest.exists()) throw IOException("${dest.name} already exists locally; refusing to overwrite")
         if (!temp.renameTo(dest)) throw IOException("Could not finalise folder ${dest.name}")
@@ -212,7 +257,7 @@ class RomDownloader @Inject constructor(
         val total = if (expected > 0) expected else existing + body.contentLength()
         body.byteStream().use { input ->
             FileOutputStream(part, append).use { output ->
-                val buffer = ByteArray(BUFFER)
+                val buffer = ByteArray(if (expected in 1 until BUFFER) expected.toInt() else BUFFER)
                 var done = existing
                 var lastReport = 0L
                 while (true) {
@@ -237,6 +282,9 @@ class RomDownloader @Inject constructor(
 
     private companion object {
         const val BUFFER = 256 * 1024
+        const val SMALL_FILE = 4L * 1024 * 1024
+        /** Measured on RomM 5.4: 1 at once 45 files/s, 8 about 140, 16 no better. */
+        const val SMALL_FILES_AT_ONCE = 8
         const val REPORT_EVERY = 512 * 1024L
         const val SYNC_MIN_BYTES = 4L * 1024 * 1024
         const val SAFETY_MARGIN = 256L * 1024 * 1024

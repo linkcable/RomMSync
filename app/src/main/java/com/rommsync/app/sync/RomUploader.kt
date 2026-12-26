@@ -13,8 +13,11 @@ import com.rommsync.app.data.remote.RommParsers
 import com.rommsync.app.data.remote.RommParsers.str
 import com.rommsync.app.data.remote.bodyOrThrow
 import com.rommsync.app.data.remote.isTransient
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -144,7 +147,8 @@ class RomUploader @Inject constructor(
             }
             retrying("finalise ${file.name}") { api.completeRomUpload(uploadId).bodyOrThrow("Complete upload").close() }
         } catch (t: Throwable) {
-            runCatching { api.cancelRomUpload(uploadId) } // free server-side temp space
+            // Frees RomM's temp space. NonCancellable, or cancelling the upload would cancel this too.
+            withContext(NonCancellable) { withTimeoutOrNull(10_000) { runCatching { api.cancelRomUpload(uploadId) } } }
             throw t
         }
     }
