@@ -178,10 +178,15 @@ class SyncScheduler @Inject constructor(
     suspend fun pump(finishingId: java.util.UUID? = null) = pumpLock.withLock {
         val active = activeTransfers().filter { it.id != finishingId }
         val activeKeys = active.mapNotNull { it.keyTag() }.toSet()
-        var slots = prefs.current.maxConcurrentTransfers - active.size
-        if (slots <= 0) return@withLock
-        for (item in pendingDao.next(slots + 20)) {
-            if (slots <= 0) break
+        val waitingToRetry = active.filter { it.waitsToRetry }.mapNotNull { it.keyTag() }.toSet()
+        var slots = TransferTracker.freeSlots(prefs.current.maxConcurrentTransfers, active.size - waitingToRetry.size, waitingToRetry.size)
+        for (item in pendingDao.next(maxOf(slots, 0) + 20)) {
+            if (item.key in waitingToRetry) { // asked for again: try now, in the slot it already has
+                pendingDao.delete(item.key)
+                startWork(item, ExistingWorkPolicy.REPLACE)
+                continue
+            }
+            if (slots <= 0) continue
             pendingDao.delete(item.key)
             if (item.key in activeKeys) continue // already running (e.g. re-requested by a later scan)
             startWork(item)
@@ -192,9 +197,11 @@ class SyncScheduler @Inject constructor(
     private fun activeTransfers(): List<WorkInfo> =
         runCatching { wm.getWorkInfosByTag(TAG_TRANSFER).get() }.getOrDefault(emptyList()).filter { !it.state.isFinished }
 
+    private val WorkInfo.waitsToRetry get() = state == WorkInfo.State.ENQUEUED && runAttemptCount > 0
+
     private fun WorkInfo.keyTag(): String? = tags.firstOrNull { it.startsWith(TAG_KEY) }?.removePrefix(TAG_KEY)
 
-    private fun startWork(item: PendingTransferEntity) {
+    private fun startWork(item: PendingTransferEntity, policy: ExistingWorkPolicy = ExistingWorkPolicy.KEEP) {
         val direction = TransferDirection.valueOf(item.direction)
         val input = androidx.work.Data.Builder()
             .putString(RomTransferWorker.KEY_KEY, item.key)
@@ -219,7 +226,7 @@ class SyncScheduler @Inject constructor(
             .apply { item.localPath?.let { addTag("$TAG_PATH$it") } }
             .build()
         // KEEP: a transfer that's already queued/running is never restarted by a later scan.
-        wm.enqueueUniqueWork(item.key, ExistingWorkPolicy.KEEP, req)
+        wm.enqueueUniqueWork(item.key, policy, req)
     }
 
     /**
@@ -331,10 +338,10 @@ class SyncScheduler @Inject constructor(
     fun observeTransfers(): Flow<List<TransferItem>> =
         combine(
             wm.getWorkInfosByTagFlow(TAG_TRANSFER), pendingDao.observeAll(), tracker.items,
-            prefs.settings.map { it.dismissedFailures }.distinctUntilChanged(),
-        ) { infos, pending, paused, dismissed ->
+            prefs.settings.map { it.dismissedFailures }.distinctUntilChanged(), tracker.retryReasons,
+        ) { infos, pending, paused, dismissed, reasons ->
             val active = infos.filter { !it.state.isFinished || (it.state == WorkInfo.State.FAILED && it.id.toString() !in dismissed) }
-                .mapNotNull { info -> info.toTransferItem() }
+                .mapNotNull { info -> info.toTransferItem()?.let { if (info.waitsToRetry) it.copy(error = reasons[it.key] ?: "The last try didn't finish.") else it } }
                 .filter { it.key !in paused }
                 .distinctBy { it.key }
             val activeKeys = active.map { it.key }.toSet()

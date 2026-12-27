@@ -20,6 +20,7 @@ data class TransferItem(
     val totalBytes: Long = 0,
     val bytesPerSecond: Long = 0,
     val state: TransferState = TransferState.QUEUED,
+    /** Why it failed or, for a queued transfer, why it waits before trying again. */
     val error: String? = null,
     val romId: Long? = null,
     val localPath: String? = null,
@@ -59,6 +60,20 @@ class TransferTracker @Inject constructor() {
     fun remove(key: String) = _items.update { it - key }
 
     fun clear() { _items.value = emptyMap() }
+
+    private val _retryReasons = MutableStateFlow<Map<String, String>>(emptyMap())
+    /** Why transfers that wait for another try stopped, by key. */
+    val retryReasons: StateFlow<Map<String, String>> = _retryReasons.asStateFlow()
+
+    fun setRetryReason(key: String, reason: String) = _retryReasons.update { it + (key to reason) }
+
+    companion object {
+        /**
+         * Transfers waiting to try again don't hold up the queue. Beyond [max] of them they do count:
+         * otherwise, while the server is down, the whole queue would fail and later restart at once.
+         */
+        fun freeSlots(max: Int, running: Int, waiting: Int): Int = max - running - maxOf(0, waiting - max)
+    }
 
     /** Speed meter: exponential moving average over progress callbacks. */
     class SpeedMeter {

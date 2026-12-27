@@ -6,6 +6,7 @@ import com.rommsync.app.data.local.entity.RomManifestEntity
 import com.rommsync.app.data.remote.RommParsers
 import com.rommsync.app.sync.LocalPaths
 import com.rommsync.app.sync.RomMatching
+import com.rommsync.app.sync.TransferTracker
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
@@ -124,5 +125,22 @@ class RomMatchingTest {
         // No date (stored without its files, or a server that sends none): never trusted.
         assertFalse(RomMatching.sameEntry(cached.copy(updatedAt = null), listed))
         assertFalse(RomMatching.sameEntry(cached.copy(updatedAt = null), listed.copy(updatedAt = null)))
+    }
+
+    @Test fun namesSdCardsCannotStoreStillMatch() {
+        val name = "Tomodachi Life: Living the Dream"
+        assertEquals("Tomodachi Life Living the Dream", LocalPaths.safeName(name))
+        assertEquals("a_b/What.nsp", LocalPaths.safePath("a\\b/What?.nsp"))
+        assertEquals("_", LocalPaths.safeName("???"))
+        assertEquals("Mario vs. Donkey Kong [v0].nsp", LocalPaths.safeName("Mario vs. Donkey Kong [v0].nsp"))
+        assertEquals(LocalPaths.nameKey(name), LocalPaths.nameKey(LocalPaths.safeName(name)))
+        assertEquals(1L, match("Tomodachi Life Living the Dream", 5, true, rom(1, name, multi = true)))
+        assertEquals(2L, match("What Is It.iso", 1000, false, rom(2, "What Is It?.iso")))
+    }
+
+    @Test fun waitingRetriesDoNotBlockTheQueueButStayBounded() {
+        assertEquals(3, TransferTracker.freeSlots(max = 3, running = 0, waiting = 3))
+        assertEquals(1, TransferTracker.freeSlots(max = 3, running = 2, waiting = 1))
+        assertEquals(0, TransferTracker.freeSlots(max = 3, running = 0, waiting = 6))
     }
 }

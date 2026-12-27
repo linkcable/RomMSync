@@ -60,7 +60,7 @@ class RomDownloader @Inject constructor(
         if (!dir.isDirectory) throw IOException("Can't create ROM folder ${dir.absolutePath}. Grant All Files Access.")
         var files = romDao.filesFor(romId)
         val multi = rom.hasMultipleFiles && files.isNotEmpty()
-        val dest = File(dir, safeName(if (multi) rom.fileName else RomMatching.singleFileName(rom, files.singleOrNull())))
+        val dest = File(dir, LocalPaths.safeName(if (multi) rom.fileName else RomMatching.singleFileName(rom, files.singleOrNull())))
 
         // Never overwrite something already on the device (0.0.1 could re-download over a ROM it
         // hadn't matched). If it's there, just link it; the reconciler verifies content later.
@@ -106,7 +106,7 @@ class RomDownloader @Inject constructor(
         }
 
         romDao.linkLocal(romId, dest.absolutePath)
-        if (multi) files.filter { it.contentKind != null }.forEach { romDao.setAddOnState(it.fileId, File(dest, it.relativePath).path, it.superseded) }
+        if (multi) files.filter { it.contentKind != null }.forEach { romDao.setAddOnState(it.fileId, File(dest, LocalPaths.safePath(it.relativePath)).path, it.superseded) }
         localDao.upsert(
             LocalRomEntity(
                 path = dest.absolutePath, platformSlug = rom.platformSlug, platformId = rom.platformId,
@@ -126,9 +126,9 @@ class RomDownloader @Inject constructor(
     suspend fun downloadAddOns(romId: Long, onProgress: (Long, Long) -> Unit): List<File> {
         val rom = romDao.byId(romId) ?: throw ApiException(404, "This game is no longer on the server")
         val game = rom.localPath?.let(::File)?.takeIf { it.exists() } ?: throw ApiException(400, "${rom.title} is no longer on this device")
-        val root = if (game.isDirectory) game else File(game.parentFile, "${SwitchContent.ADD_ON_DIR}/${safeName(RomMatching.stem(rom.fileName))}")
+        val root = if (game.isDirectory) game else File(game.parentFile, "${SwitchContent.ADD_ON_DIR}/${LocalPaths.safeName(RomMatching.stem(rom.fileName))}")
         val wanted = romDao.filesFor(romId).filter { it.contentKind != null && it.localPath == null && !it.superseded }.map { f ->
-            val out = File(root, if (game.isDirectory) f.relativePath else "${f.contentKind!!.lowercase()}/${safeName(f.fileName)}")
+            val out = File(root, if (game.isDirectory) LocalPaths.safePath(f.relativePath) else "${f.contentKind!!.lowercase()}/${LocalPaths.safeName(f.fileName)}")
             if (!out.canonicalPath.startsWith(root.canonicalPath + File.separator)) throw IOException("Unsafe path ${f.relativePath}")
             f to out
         }
@@ -142,7 +142,7 @@ class RomDownloader @Inject constructor(
             coroutineContext.ensureActive()
             if (out.exists() && out.length() != f.sizeBytes) throw ApiException(400, "A different ${out.name} is already on this device; kept it")
             if (!out.exists()) {
-                out.parentFile!!.mkdirs()
+                createFolder(out.parentFile!!)
                 val part = File(out.parentFile, "${out.name}.part")
                 val base = completed
                 streamToPart(part, f.sizeBytes, { done, _ -> onProgress(base + done, total) }) { range -> api.downloadRomFile(f.fileId, f.fileName, range) }
@@ -181,12 +181,12 @@ class RomDownloader @Inject constructor(
         dest: File,
         onProgress: (Long, Long) -> Unit,
     ) {
-        val temp = multiTemp(dest).apply { mkdirs() }
+        val temp = multiTemp(dest).also(::createFolder)
         val total = files.sumOf { it.sizeBytes }
         val root = temp.canonicalPath + File.separator
         // Android's shared storage ignores case, so names that differ only in case are one file.
-        val targets = files.distinctBy { it.relativePath.lowercase() }.map { f ->
-            val out = File(temp, f.relativePath)
+        val targets = files.distinctBy { LocalPaths.safePath(it.relativePath).lowercase() }.map { f ->
+            val out = File(temp, LocalPaths.safePath(f.relativePath))
             if (!out.canonicalPath.startsWith(root)) throw IOException("Unsafe path ${f.relativePath}")
             f to out
         }
@@ -196,7 +196,7 @@ class RomDownloader @Inject constructor(
 
         suspend fun fetch(f: RomFileEntity, out: File) {
             coroutineContext.ensureActive()
-            out.parentFile?.mkdirs()
+            createFolder(out.parentFile!!)
             val part = File(out.parentFile, "${out.name}.part")
             var counted = 0L
             streamToPart(part, f.sizeBytes, { bytes, _ -> synchronized(lock) { done += bytes - counted; counted = bytes; onProgress(done, total) } }) { range ->
@@ -276,6 +276,12 @@ class RomDownloader @Inject constructor(
         }
     }
 
+    /** Not worth retrying: a folder that can't be created now can't be created in a minute either. */
+    private fun createFolder(dir: File) {
+        dir.mkdirs()
+        if (!dir.isDirectory) throw ApiException(400, "Can't create the folder ${dir.absolutePath}")
+    }
+
     private fun multiTemp(dest: File) = File(dest.parentFile, ".${dest.name}.rommsync-part")
 
     private fun partialBytes(dest: File): Long = File(dest.parentFile, "${dest.name}.part").takeIf { it.exists() }?.length() ?: 0L
@@ -288,7 +294,6 @@ class RomDownloader @Inject constructor(
         const val REPORT_EVERY = 512 * 1024L
         const val SYNC_MIN_BYTES = 4L * 1024 * 1024
         const val SAFETY_MARGIN = 256L * 1024 * 1024
-        fun safeName(n: String) = n.replace('/', '_').replace('\\', '_')
     }
 }
 

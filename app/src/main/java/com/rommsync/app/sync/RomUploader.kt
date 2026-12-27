@@ -44,7 +44,7 @@ class RomUploader @Inject constructor(
 ) {
     suspend fun upload(local: LocalRomEntity, onProgress: (Long, Long) -> Unit) {
         val root = File(local.path)
-        if (!root.exists()) throw IOException("${local.fileName} was moved or deleted")
+        if (!root.exists()) throw ApiException(400, "${local.fileName} was moved or deleted")
         val switch = platformDao.byId(local.platformId)?.let { SwitchContent.isSwitch(it.slug, it.fsSlug) } == true
         if (switch && local.contentKind != null) return uploadAddOn(local, root, onProgress)
         if (switch && root.isFile && SwitchContent.classify(root).kind != null) {

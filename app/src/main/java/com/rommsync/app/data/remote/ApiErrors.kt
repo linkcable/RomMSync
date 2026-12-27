@@ -1,6 +1,7 @@
 package com.rommsync.app.data.remote
 
 import retrofit2.HttpException
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.ConnectException
@@ -23,6 +24,7 @@ fun Throwable.isTransient(): Boolean = when (this) {
     is HttpException -> code() == 408 || code() == 429 || code() >= 500
     is NotConfiguredException -> false
     is SSLException -> false
+    is FileNotFoundException -> false // a local file that can't be opened or created
     is IOException -> true
     else -> false
 }
@@ -44,6 +46,7 @@ fun Throwable.humanMessage(): String = when (this) {
         else -> message ?: "Request failed (HTTP $code)"
     }
     is HttpException -> ApiException(code(), message()).humanMessage()
+    is FileNotFoundException -> "Can't open or create a file on this device: $message"
     is IOException -> "Network error: ${message ?: "connection lost"}. It will be retried."
     else -> message ?: this::class.java.simpleName
 }

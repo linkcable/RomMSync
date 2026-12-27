@@ -83,7 +83,16 @@ class LocalPaths @Inject constructor(private val prefs: SecurePrefs) {
         /** Key for matching ROM file/folder names across devices: accent-, case- and quote-insensitive. */
         fun nameKey(name: String): String = stripAccents(name)
             .replace('’', '\'').replace('‘', '\'').replace('“', '"').replace('”', '"')
-            .lowercase().replace(Regex("\\s+"), " ").trim()
+            .replace(NOT_ON_SD_CARDS, "").lowercase().replace(Regex("\\s+"), " ").trim(' ', '.')
+
+        /** Characters that SD cards (FAT/exFAT) and Android's shared storage don't allow in names. */
+        private val NOT_ON_SD_CARDS = Regex("""[:*?"<>|\x00-\x1f\x7f]""")
+
+        /** [name] as it can be stored on this device: `Life: The Dream` → `Life The Dream`. [nameKey] sees both as equal. */
+        fun safeName(name: String): String = name.replace('/', '_').replace('\\', '_')
+            .replace(NOT_ON_SD_CARDS, "").trim().trimEnd(' ', '.').ifEmpty { "_" }
+
+        fun safePath(path: String): String = path.split('/').joinToString("/", transform = ::safeName)
 
         private fun stripAccents(s: String) =
             Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")

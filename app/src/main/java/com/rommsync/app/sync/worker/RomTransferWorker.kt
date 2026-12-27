@@ -36,6 +36,7 @@ class RomTransferWorker @AssistedInject constructor(
     private val logger: SyncLogger,
     private val prefs: com.rommsync.app.data.prefs.SecurePrefs,
     private val scheduler: SyncScheduler,
+    private val tracker: TransferTracker,
     private val romDao: com.rommsync.app.data.local.dao.RomManifestDao,
 ) : CoroutineWorker(context, params) {
 
@@ -49,8 +50,8 @@ class RomTransferWorker @AssistedInject constructor(
 
     override suspend fun doWork(): Result {
         val result = transfer()
-        // Hand this transfer's slot to the next queued one (unless it's coming back for a retry).
-        if (result !is Result.Retry) runCatching { scheduler.pump(finishingId = id) }
+        // Hand this transfer's slot to the next queued one, also while it waits for a retry.
+        runCatching { scheduler.pump(finishingId = id) }
         return result
     }
 
@@ -94,7 +95,11 @@ class RomTransferWorker @AssistedInject constructor(
                     inputData.getString(KEY_LOCAL_PATH)?.let { localDao.setStatus(it, LocalRomStatus.UNMATCHED, t.humanMessage()) }
                 }
                 Result.failure(workDataOf(SyncScheduler.KEY_ERROR to t.humanMessage()))
-            } else Result.retry()
+            } else {
+                tracker.setRetryReason(key, t.humanMessage())
+                android.util.Log.w("RomMSync", "$title: will retry", t)
+                Result.retry()
+            }
         }
     }
 

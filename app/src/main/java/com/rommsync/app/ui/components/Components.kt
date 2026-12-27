@@ -248,13 +248,13 @@ fun TransferRow(item: TransferItem, onPause: () -> Unit, onResume: () -> Unit, o
                                 "Uploaded • waiting for RomM to index it"
                             else "${item.bytesDone.formatBytes()} / ${item.totalBytes.formatBytes()}" +
                                 if (item.bytesPerSecond > 0) " • ${item.bytesPerSecond.formatBytes()}/s" else ""
-                        TransferState.QUEUED -> "Queued • ${item.totalBytes.formatBytes()}"
+                        TransferState.QUEUED -> if (item.error != null) "Waiting to try again • ${item.error}" else "Queued • ${item.totalBytes.formatBytes()}"
                         TransferState.PAUSED -> "Paused • ${item.bytesDone.formatBytes()} kept"
                         TransferState.FAILED -> item.error ?: "Failed"
                     }
                     Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (item.state == TransferState.PAUSED || item.state == TransferState.FAILED) {
+                if (item.state == TransferState.PAUSED || item.state == TransferState.FAILED || (item.state == TransferState.QUEUED && item.error != null)) {
                     IconButton(onClick = onResume) { Icon(Icons.Rounded.PlayArrow, "Resume") }
                 } else {
                     IconButton(onClick = onPause) { Icon(Icons.Rounded.Pause, "Pause") }
